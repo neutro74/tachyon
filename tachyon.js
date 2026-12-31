@@ -2298,6 +2298,10 @@ self.onmessage = async (e) => {
             fixed.add(this);
             return orig.call(this, js(String(v ?? ""), this.type === "module"));
           }
+          if (this?.localName === "script" && isImportMap(this.type)) {
+            fixed.add(this);
+            return orig.call(this, importMap(String(v ?? "")));
+          }
           return orig.call(this, v);
         }
       });
@@ -2327,7 +2331,31 @@ self.onmessage = async (e) => {
         );
       }
     }
+    const urlLike = (u) => /^(\/|\.\.?\/|https?:)/i.test(u);
+    const importMap = (src) => {
+      try {
+        const m = JSON.parse(src);
+        const fix = (o) => {
+          const out = {};
+          for (const [k, v] of Object.entries(o || {})) out[urlLike(k) ? ctx.wrap(k) : k] = typeof v === "string" && urlLike(v) ? ctx.wrap(v) : v;
+          return out;
+        };
+        if (m.imports) m.imports = fix(m.imports);
+        if (m.scopes) m.scopes = Object.fromEntries(Object.entries(m.scopes).map(([k, v]) => [urlLike(k) ? ctx.wrap(k) : k, fix(v)]));
+        delete m.integrity;
+        return JSON.stringify(m);
+      } catch {
+        return src;
+      }
+    };
+    const isImportMap = (t) => (t || "").trim().toLowerCase() === "importmap";
     function fixScript(s) {
+      if (!fixed.has(s) && !s.hasAttribute("src") && isImportMap(s.type)) {
+        fixed.add(s);
+        const t2 = s.textContent;
+        if (t2) setText.call(s, importMap(t2));
+        return;
+      }
       if (fixed.has(s) || s.hasAttribute("src") || !isJsType(s.type)) return;
       fixed.add(s);
       const t = s.textContent;
@@ -2824,7 +2852,14 @@ self.onmessage = async (e) => {
       if (!v) {
         v = Object.create(null, {
           url: { get: () => ctx.unwrap(m.url), enumerable: true },
-          resolve: { value: (s) => ctx.unwrap(m.resolve(s)), enumerable: true },
+          resolve: {
+            value: (spec) => {
+              const t = String(spec);
+              const wrapped = /^(\/|\.\.?\/|https?:)/i.test(t) ? codec2.rewrite(t, ctx.unwrap(m.url)) : t;
+              return ctx.unwrap(m.resolve(wrapped));
+            },
+            enumerable: true
+          },
           filename: { value: void 0 },
           dirname: { value: void 0 }
         });
