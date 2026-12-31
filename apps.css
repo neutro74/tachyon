@@ -130,8 +130,8 @@ textarea.field { height: auto; padding: 10px 13px; resize: vertical; font: inher
 .launcher-account .who { display: grid; min-width: 0; }
 .launcher-account .name { font-weight: 600; }
 .launcher-account .sub { color: var(--muted); font-size: 12.5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.launcher-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 6px 2px; }
-.launcher-app { display: grid; justify-items: center; gap: 8px; padding: 10px 0 9px; border-radius: 15px; transition: background var(--fast) var(--ease); }
+.launcher-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 6px 2px; }
+.launcher-app { display: grid; width: calc((100% - 6px) / 4); justify-items: center; gap: 8px; padding: 10px 0 9px; border-radius: 15px; transition: background var(--fast) var(--ease); }
 #launcher.on .launcher-app { animation: pop-in 480ms var(--spring) both; animation-delay: calc(30ms + var(--i) * 22ms); }
 .launcher-app:hover { background: color-mix(in oklab, var(--ink) 5%, transparent); }
 .app-icon {

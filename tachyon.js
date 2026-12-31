@@ -1216,6 +1216,169 @@ self.onmessage = async (e) => {
       return new TextDecoder("utf-8").decode(bytes);
     }
   }
+  var URL_ATTR = {
+    img: "src",
+    input: "src",
+    audio: "src",
+    video: "src",
+    source: "src",
+    track: "src",
+    embed: "src",
+    link: "href"
+  };
+  function controlledHost(W) {
+    let w = W;
+    for (let i = 0; i < 20; i++) {
+      let p;
+      try {
+        p = w.parent;
+        if (!p || p === w) return null;
+        const t = p.__tachyon;
+        if (t?.controlled) return p;
+      } catch {
+        return null;
+      }
+      w = p;
+    }
+    return null;
+  }
+  function installBlank(W, ctx, host) {
+    const codec2 = ctx.codec;
+    const rw2 = () => host.__tachyon.rewriter();
+    for (const name of ["fetch", "XMLHttpRequest", "EventSource", "Worker", "SharedWorker"]) {
+      if (typeof host[name] !== "function") continue;
+      const v = name === "fetch" ? host.fetch.bind(host) : host[name];
+      try {
+        Object.defineProperty(W, name, { value: v, writable: true, configurable: true });
+      } catch {
+      }
+    }
+    if (W.Navigator?.prototype?.sendBeacon && host.navigator?.sendBeacon) {
+      method(W.Navigator.prototype, "sendBeacon", () => (url, data) => host.navigator.sendBeacon(url, data));
+    }
+    const isProxied = (u) => !!u && !u.startsWith("blob:") && !u.startsWith("data:") && !!codec2.decode(new W.URL(u, host.location.href).href);
+    const blobCache = new Map();
+    const blobFor = (proxied, kind) => {
+      const abs = new W.URL(proxied, host.location.href).href;
+      const key = kind + " " + abs;
+      const cached = blobCache.get(key);
+      if (cached) return cached;
+      const p = host.fetch(abs, { credentials: "include" }).then(async (r) => {
+        if (!r.ok && r.status !== 0) throw new Error(`${r.status}`);
+        const site = codec2.decode(abs) || abs;
+        let body;
+        let type = r.headers.get("content-type") || "";
+        if (kind === "script" || kind === "module") {
+          body = rw2().rewrite_js(await r.text(), site, kind === "module");
+          type = "text/javascript";
+        } else if (kind === "style") {
+          body = rw2().rewrite_css(await r.text(), site);
+          type = "text/css";
+        } else body = await r.arrayBuffer();
+        return host.URL.createObjectURL(new host.Blob([body], { type }));
+      });
+      blobCache.set(key, p);
+      p.catch(() => blobCache.delete(key));
+      return p;
+    };
+    const held = new WeakSet();
+    const runScript = (s) => {
+      const src = s.getAttribute("src");
+      if (held.has(s) || !src || !isProxied(src)) return false;
+      const type = (s.getAttribute("type") || "").trim().toLowerCase();
+      const module = type === "module";
+      if (type && !module && !/^(text|application)\/(x-)?(java|ecma)script$|^text\/jscript$/.test(type)) return false;
+      held.add(s);
+      s.setAttribute("type", "text/x-tachyon-held");
+      blobFor(src, module ? "module" : "script").then(
+        (blob) => {
+          const run = s.ownerDocument.createElement("script");
+          for (const a of Array.from(s.attributes)) if (a.name !== "src" && a.name !== "type") run.setAttribute(a.name, a.value);
+          if (module) run.type = "module";
+          run.async = true;
+          run.onload = () => s.dispatchEvent(new W.Event("load"));
+          run.onerror = () => s.dispatchEvent(new W.Event("error"));
+          held.add(run);
+          Object.getOwnPropertyDescriptor(W.HTMLScriptElement.prototype, "src").set.call(run, blob);
+          (s.parentNode || s.ownerDocument.head || s.ownerDocument.documentElement)?.insertBefore(run, s.nextSibling);
+          if (type) s.setAttribute("type", type);
+          else s.removeAttribute("type");
+        },
+        () => s.dispatchEvent(new W.Event("error"))
+      );
+      return true;
+    };
+    const N = W.Node.prototype;
+    const scriptsIn = (node) => node?.localName === "script" ? [node] : node?.nodeType === 1 || node?.nodeType === 11 ? Array.from(node.querySelectorAll?.("script[src]") ?? []) : [];
+    for (const name of ["appendChild", "insertBefore", "replaceChild"]) {
+      method(
+        N,
+        name,
+        (orig) => function(node, ...rest) {
+          for (const s of scriptsIn(node)) runScript(s);
+          return orig.call(this, node, ...rest);
+        }
+      );
+    }
+    for (const name of ["append", "prepend", "before", "after", "replaceWith"]) {
+      for (const proto of [W.Element.prototype, W.Document.prototype, W.DocumentFragment.prototype, W.CharacterData?.prototype]) {
+        method(
+          proto,
+          name,
+          (orig) => function(...nodes) {
+            for (const n of nodes) for (const s of scriptsIn(n)) runScript(s);
+            return orig.apply(this, nodes);
+          }
+        );
+      }
+    }
+    const swapped = new WeakMap();
+    const swap = (el) => {
+      const tag = el.localName;
+      if (tag === "script") return void runScript(el);
+      const attr2 = URL_ATTR[tag];
+      if (!attr2) return;
+      const v = el.getAttribute(attr2);
+      if (!v || swapped.get(el) === v || !isProxied(v)) return;
+      if (tag === "link" && !/\b(stylesheet|icon|preload|prefetch)\b/i.test(el.getAttribute("rel") || "")) return;
+      const kind = tag === "link" && /stylesheet/i.test(el.getAttribute("rel") || "") ? "style" : "raw";
+      swapped.set(el, v);
+      blobFor(v, kind).then(
+        (blob) => {
+          if (el.getAttribute(attr2) !== v) return;
+          swapped.set(el, blob);
+          el.setAttribute(attr2, blob);
+          if (tag === "video" || tag === "audio") el.load?.();
+        },
+        () => {
+        }
+      );
+    };
+    const scan = (root) => {
+      if (root?.nodeType !== 1) return;
+      swap(root);
+      for (const el of root.querySelectorAll?.("script[src],img[src],input[src],audio[src],video[src],source[src],track[src],embed[src],link[href]") ?? []) swap(el);
+    };
+    const watch = (doc) => {
+      new W.MutationObserver((list) => {
+        for (const m of list) {
+          if (m.type === "attributes") swap(m.target);
+          else m.addedNodes.forEach((n) => scan(n));
+        }
+      }).observe(doc, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "href"] });
+      scan(doc.documentElement);
+    };
+    watch(W.document);
+    method(
+      W.Document.prototype,
+      "open",
+      (orig) => function(...args) {
+        const r = orig.apply(this, args);
+        if (this === W.document) queueMicrotask(() => watch(W.document));
+        return r;
+      }
+    );
+  }
   var cookieKey = (c) => `${c.domain};${c.path};${c.name}`;
   function parseSetCookie(header2, url, fromScript = false) {
     const parts = header2.split(";");
@@ -2457,8 +2620,10 @@ self.onmessage = async (e) => {
     ctx.NativeWorker = W.Worker;
     ctx.script = cfg.s || "";
     warmSyncHelper(W, W.Worker, cfg.s || "");
+    const controlled = !!W.navigator?.serviceWorker?.controller;
     const installed = {
       ctx,
+      controlled,
       rewriter: () => rewriter(cfg.p, W),
       transport: () => getTransport(ctx)
     };
@@ -2813,6 +2978,10 @@ self.onmessage = async (e) => {
       });
     }
     installDom(ctx);
+    if (!controlled && /^about:blank/.test(String(W.location.href))) {
+      const host2 = controlledHost(W);
+      if (host2) installBlank(W, ctx, host2);
+    }
     installMessaging(ctx);
     installWebSocket(ctx);
     installStorage(ctx);
