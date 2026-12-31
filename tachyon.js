@@ -2407,8 +2407,28 @@ self.onmessage = async (e) => {
       return null;
     }
   }
+  function realmOf(W, v) {
+    if (v === null || typeof v !== "object" && typeof v !== "function") return null;
+    try {
+      let p = v;
+      let last = null;
+      for (let i = 0; i < 64 && p; i++) {
+        last = p;
+        p = Object.getPrototypeOf(p);
+      }
+      if (!last) return null;
+      for (const w of [W.top, W.top.opener?.top]) {
+        const hit = w?.__tcRealms?.get(last);
+        if (hit) return hit;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
   function installMessaging(ctx) {
     const { W, codec: codec2 } = ctx;
+    const reach = ctx.reach;
     method(
       W,
       "postMessage",
@@ -2432,11 +2452,22 @@ self.onmessage = async (e) => {
           const receiver = siteOrigin(this) ?? ctx.origin();
           if (want !== receiver) return;
         }
-        return orig.call(this, message, codec2.origin, transfer);
+        const sender = realmOf(W, message) ?? realmOf(W, transfer) ?? this?.__tachyon?.caller ?? null;
+        let via = null;
+        try {
+          via = sender && sender !== this ? sender.__tachyon?.call : null;
+        } catch {
+        }
+        return via ? via(orig, this, [message, codec2.origin, transfer]) : orig.call(this, message, codec2.origin, transfer);
       }
     );
     const P = W.MessageEvent?.prototype;
     if (!P) return;
+    accessor(P, "source", {
+      get: (orig) => function() {
+        return reach(orig.call(this));
+      }
+    });
     accessor(P, "origin", {
       get: (orig) => function() {
         const o = orig.call(this);
@@ -2632,7 +2663,7 @@ self.onmessage = async (e) => {
   var LOCATION = "$tc$location";
   var TOP = "$tc$top";
   var realms = new WeakMap();
-  function realmOf(obj) {
+  function realmOf2(obj) {
     if (obj == null || typeof obj !== "object" && typeof obj !== "function") return void 0;
     return realms.get(obj) ?? (obj.ownerDocument ? realms.get(obj.ownerDocument) : void 0);
   }
@@ -2651,10 +2682,29 @@ self.onmessage = async (e) => {
     const installed = {
       ctx,
       controlled,
+      call: (fn, self2, args) => Reflect.apply(fn, self2, args),
+      caller: null,
       rewriter: () => rewriter(cfg.p, W),
       transport: () => getTransport(ctx)
     };
     Object.defineProperty(W, "__tachyon", { value: installed, enumerable: false, configurable: false, writable: false });
+    try {
+      const reg = W.top.__tcRealms ??= new WeakMap();
+      reg.set(W.Object.prototype, W);
+    } catch {
+    }
+    const reach = (target) => {
+      try {
+        const t = target?.__tachyon;
+        if (t && target !== W) {
+          t.caller = W;
+          queueMicrotask(() => t.caller === W && (t.caller = null));
+        }
+      } catch {
+      }
+      return target;
+    };
+    ctx.reach = reach;
     maskToString(W);
     const js = (src) => typeof src === "string" && JS_NEEDS.test(src) ? rewriter(cfg.p, W).rewrite_js(src, ctx.href(), false) : src;
     const loc = makeLocation(ctx);
@@ -2677,12 +2727,12 @@ self.onmessage = async (e) => {
       return cur;
     };
     define(W, LOCATION, () => loc, (v) => ctx.navigate(String(v)));
-    define(W, TOP, () => topOf(W), () => {
+    define(W, TOP, () => reach(topOf(W)), () => {
     });
     accessor(W, "parent", {
       get: (orig) => function() {
         const p = orig.call(this);
-        return p && p !== this && isProxied(p) ? p : this;
+        return reach(p && p !== this && isProxied(p) ? p : this);
       }
     });
     accessor(W, "frameElement", {
@@ -2776,7 +2826,7 @@ self.onmessage = async (e) => {
         }
       );
     }
-    const own = (obj) => realmOf(obj)?.ctx ?? ctx;
+    const own = (obj) => realmOf2(obj)?.ctx ?? ctx;
     define(D, "URL", function() {
       return own(this).href();
     });
@@ -2839,10 +2889,10 @@ self.onmessage = async (e) => {
     for (const o of [W, W.document, W.history]) if (o) realms.set(o, realm);
     accessor(D, "cookie", {
       get: () => function() {
-        return (realmOf(this) ?? realm).cookieGet();
+        return (realmOf2(this) ?? realm).cookieGet();
       },
       set: () => function(v) {
-        (realmOf(this) ?? realm).cookieSet(v);
+        (realmOf2(this) ?? realm).cookieSet(v);
       }
     });
     const H = W.History?.prototype;
@@ -2851,7 +2901,7 @@ self.onmessage = async (e) => {
         H,
         name,
         (orig) => function(state, title, url) {
-          const r = realmOf(this) ?? realm;
+          const r = realmOf2(this) ?? realm;
           const c = r.ctx;
           let result;
           if (url == null) {
@@ -2899,7 +2949,7 @@ self.onmessage = async (e) => {
     for (const iface of ["HTMLIFrameElement", "HTMLFrameElement", "HTMLObjectElement"]) {
       accessor(W[iface]?.prototype, "contentWindow", {
         get: (orig) => function() {
-          return adopt(orig.call(this));
+          return reach(adopt(orig.call(this)));
         }
       });
       accessor(W[iface]?.prototype, "contentDocument", {
