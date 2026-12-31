@@ -4064,11 +4064,11 @@ self.onmessage = async (e) => {
   var hasPlugins = () => plugins.length > 0;
   var pageMode = () => modeSetting === "auto" && transport2.mode === "http" ? "http" : modeSetting;
   var ice;
-  var ICE_KEY = new URL(".tachyon-ice", self.registration.scope).href;
+  var iceKey = () => new URL(".tachyon-ice", self.registration.scope).href;
   async function getIce() {
     if (ice !== void 0) return ice;
     try {
-      const r = await (await caches.open("tachyon-config")).match(ICE_KEY);
+      const r = await (await caches.open("tachyon-config")).match(iceKey());
       ice = r ? await r.json() : null;
     } catch {
       ice = null;
@@ -4079,8 +4079,8 @@ self.onmessage = async (e) => {
     ice = servers;
     try {
       const c = await caches.open("tachyon-config");
-      if (servers) await c.put(ICE_KEY, new Response(JSON.stringify(servers)));
-      else await c.delete(ICE_KEY);
+      if (servers) await c.put(iceKey(), new Response(JSON.stringify(servers)));
+      else await c.delete(iceKey());
     } catch {
     }
   }
