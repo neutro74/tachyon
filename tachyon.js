@@ -1256,6 +1256,7 @@ self.onmessage = async (e) => {
     if (W.Navigator?.prototype?.sendBeacon && host.navigator?.sendBeacon) {
       method(W.Navigator.prototype, "sendBeacon", () => (url, data) => host.navigator.sendBeacon(url, data));
     }
+    const raw = (el, name) => el.getAttributeNode(name)?.value ?? null;
     const isProxied = (u) => !!u && !u.startsWith("blob:") && !u.startsWith("data:") && !!codec2.decode(new W.URL(u, host.location.href).href);
     const blobCache = new Map();
     const blobFor = (proxied, kind) => {
@@ -1283,7 +1284,7 @@ self.onmessage = async (e) => {
     };
     const held = new WeakSet();
     const runScript = (s) => {
-      const src = s.getAttribute("src");
+      const src = raw(s, "src");
       if (held.has(s) || !src || !isProxied(src)) return false;
       const type = (s.getAttribute("type") || "").trim().toLowerCase();
       const module = type === "module";
@@ -1338,14 +1339,14 @@ self.onmessage = async (e) => {
       if (tag === "script") return void runScript(el);
       const attr2 = URL_ATTR[tag];
       if (!attr2) return;
-      const v = el.getAttribute(attr2);
+      const v = raw(el, attr2);
       if (!v || swapped.get(el) === v || !isProxied(v)) return;
       if (tag === "link" && !/\b(stylesheet|icon|preload|prefetch)\b/i.test(el.getAttribute("rel") || "")) return;
       const kind = tag === "link" && /stylesheet/i.test(el.getAttribute("rel") || "") ? "style" : "raw";
       swapped.set(el, v);
       blobFor(v, kind).then(
         (blob) => {
-          if (el.getAttribute(attr2) !== v) return;
+          if (raw(el, attr2) !== v) return;
           swapped.set(el, blob);
           el.setAttribute(attr2, blob);
           if (tag === "video" || tag === "audio") el.load?.();
