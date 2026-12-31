@@ -1244,6 +1244,7 @@ self.onmessage = async (e) => {
   }
   function installBlank(W, ctx, host) {
     const codec2 = ctx.codec;
+    ctx.blank = true;
     const rw2 = () => host.__tachyon.rewriter();
     for (const name of ["fetch", "XMLHttpRequest", "EventSource", "Worker", "SharedWorker"]) {
       if (typeof host[name] !== "function") continue;
@@ -1258,6 +1259,12 @@ self.onmessage = async (e) => {
     }
     const raw = (el, name) => el.getAttributeNode(name)?.value ?? null;
     const isProxied = (u) => !!u && !u.startsWith("blob:") && !u.startsWith("data:") && !!codec2.decode(new W.URL(u, host.location.href).href);
+    const proxiedForm = (u) => {
+      if (!u || /^(blob|data|about|javascript):/i.test(u.trim())) return null;
+      if (isProxied(u)) return u;
+      const w = ctx.wrap(u);
+      return w && w !== u && isProxied(w) ? w : null;
+    };
     const blobCache = new Map();
     const blobFor = (proxied, kind) => {
       const abs = new W.URL(proxied, host.location.href).href;
@@ -1284,8 +1291,8 @@ self.onmessage = async (e) => {
     };
     const held = new WeakSet();
     const runScript = (s) => {
-      const src = raw(s, "src");
-      if (held.has(s) || !src || !isProxied(src)) return false;
+      const src = proxiedForm(raw(s, "src"));
+      if (held.has(s) || !src) return false;
       const type = (s.getAttribute("type") || "").trim().toLowerCase();
       const module = type === "module";
       if (type && !module && !/^(text|application)\/(x-)?(java|ecma)script$|^text\/jscript$/.test(type)) return false;
@@ -1340,11 +1347,13 @@ self.onmessage = async (e) => {
       const attr2 = URL_ATTR[tag];
       if (!attr2) return;
       const v = raw(el, attr2);
-      if (!v || swapped.get(el) === v || !isProxied(v)) return;
+      if (!v || swapped.get(el) === v) return;
+      const p = proxiedForm(v);
+      if (!p) return;
       if (tag === "link" && !/\b(stylesheet|icon|preload|prefetch)\b/i.test(el.getAttribute("rel") || "")) return;
       const kind = tag === "link" && /stylesheet/i.test(el.getAttribute("rel") || "") ? "style" : "raw";
       swapped.set(el, v);
-      blobFor(v, kind).then(
+      blobFor(p, kind).then(
         (blob) => {
           if (raw(el, attr2) !== v) return;
           swapped.set(el, blob);
@@ -1360,7 +1369,24 @@ self.onmessage = async (e) => {
       swap(root);
       for (const el of root.querySelectorAll?.("script[src],img[src],input[src],audio[src],video[src],source[src],track[src],embed[src],link[href]") ?? []) swap(el);
     };
+    const relay = (() => {
+      try {
+        return new W.URL(ctx.cfg.r).origin.replace(/^http/, "ws");
+      } catch {
+        return "";
+      }
+    })();
+    const fence = (doc) => {
+      try {
+        const m = doc.createElement("meta");
+        m.httpEquiv = "Content-Security-Policy";
+        m.content = `default-src 'self' blob: data: 'unsafe-inline' 'unsafe-eval'; connect-src 'self' blob: data: ${relay} ${relay.replace(/^ws/, "http")}`;
+        (doc.head || doc.documentElement)?.prepend(m);
+      } catch {
+      }
+    };
     const watch = (doc) => {
+      fence(doc);
       new W.MutationObserver((list) => {
         for (const m of list) {
           if (m.type === "attributes") swap(m.target);
@@ -1946,7 +1972,7 @@ self.onmessage = async (e) => {
     };
     const html = (src) => {
       const s = String(src);
-      if (!HTML_NEEDS.test(s)) return s;
+      if (!ctx.blank && !HTML_NEEDS.test(s)) return s;
       return rw2().rewrite_html(s, ctx.href(), "");
     };
     ctx.js = js;
