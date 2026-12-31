@@ -2407,6 +2407,15 @@ self.onmessage = async (e) => {
       return null;
     }
   }
+  var ENVELOPE = "__tc$msg";
+  function senders(W) {
+    try {
+      return W.top.__tcSenders ??= { seq: 0, map: new Map() };
+    } catch {
+      return W.__tcSenders ??= { seq: 0, map: new Map() };
+    }
+  }
+  var envelope = (d) => d !== null && typeof d === "object" && typeof d[ENVELOPE] === "number" ? d : null;
   function realmOf(W, v) {
     if (v === null || typeof v !== "object" && typeof v !== "function") return null;
     try {
@@ -2453,23 +2462,49 @@ self.onmessage = async (e) => {
           if (want !== receiver) return;
         }
         const sender = realmOf(W, message) ?? realmOf(W, transfer) ?? this?.__tachyon?.caller ?? null;
-        let via = null;
+        let from = null;
         try {
-          via = sender && sender !== this ? sender.__tachyon?.call : null;
+          from = sender && sender !== this ? sender.__tachyon?.ctx.origin() ?? null : null;
         } catch {
         }
-        return via ? via(orig, this, [message, codec2.origin, transfer]) : orig.call(this, message, codec2.origin, transfer);
+        if (from) {
+          const book = senders(W);
+          const id = ++book.seq;
+          book.map.set(id, sender);
+          setTimeout(() => book.map.delete(id), 6e4);
+          return orig.call(this, { [ENVELOPE]: id, o: from, d: message }, codec2.origin, transfer);
+        }
+        return orig.call(this, message, codec2.origin, transfer);
       }
     );
     const P = W.MessageEvent?.prototype;
     if (!P) return;
+    const rawData = Object.getOwnPropertyDescriptor(P, "data")?.get;
+    const env = (e) => {
+      try {
+        return rawData ? envelope(rawData.call(e)) : null;
+      } catch {
+        return null;
+      }
+    };
+    accessor(P, "data", {
+      get: (orig) => function() {
+        const d = orig.call(this);
+        const e = envelope(d);
+        return e ? e.d : d;
+      }
+    });
     accessor(P, "source", {
       get: (orig) => function() {
-        return reach(orig.call(this));
+        const e = env(this);
+        const s = e ? senders(W).map.get(e[ENVELOPE]) ?? orig.call(this) : orig.call(this);
+        return reach(s);
       }
     });
     accessor(P, "origin", {
       get: (orig) => function() {
+        const e = env(this);
+        if (e) return e.o;
         const o = orig.call(this);
         if (o !== codec2.origin) return o;
         const from = siteOrigin(this.source);
