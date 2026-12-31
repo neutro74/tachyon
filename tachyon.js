@@ -1047,6 +1047,9 @@
       return this.ask({ type: "nav-referrer", url: new URL(url).href, referrer }).catch(() => {
       });
     }
+    setAdblock(on) {
+      return this.ask({ type: "adblock", on });
+    }
     setIceServers(servers) {
       return this.ask({ type: "ice", servers });
     }
@@ -3707,6 +3710,9 @@ self.onmessage = async (e) => {
         case "status":
           reply({ mode: transport2.mode, setting: modeSetting, relay: relayUrl });
           break;
+        case "adblock":
+          setAdblock(m2.on !== false).then(() => reply(true));
+          break;
         case "ice":
           setIce(Array.isArray(m2.servers) ? m2.servers : null).then(() => reply(true));
           break;
@@ -3869,6 +3875,9 @@ self.onmessage = async (e) => {
       navigate,
       topLevel
     }, pageHeaders);
+    const blocking = await getAdblock();
+    if (blocking && !(navigate && topLevel)) headers.push(["x-tachyon-adblock", "1"], ["x-tachyon-source", (initiator ?? target).href]);
+    const cosmetic = blocking && navigate ? cosmeticFor(target) : null;
     if (stale) {
       const etag = stale.headers.get("etag");
       const lm = stale.headers.get("last-modified");
@@ -3984,7 +3993,7 @@ self.onmessage = async (e) => {
       let out;
       switch (kind) {
         case "html":
-          out = rw2.rewrite_html(hasPlugins() ? await runHtml(target.href, text) : text, target.href, await injection(target, topLevel));
+          out = rw2.rewrite_html(hasPlugins() ? await runHtml(target.href, text) : text, target.href, await injection(target, topLevel) + await cosmeticMarkup(cosmetic ? await cosmetic : null, target));
           outHeaders.set("content-type", "text/html; charset=utf-8");
           break;
         case "css":
@@ -4063,6 +4072,44 @@ self.onmessage = async (e) => {
   }
   var hasPlugins = () => plugins.length > 0;
   var pageMode = () => modeSetting === "auto" && transport2.mode === "http" ? "http" : modeSetting;
+  var adblockOn;
+  var adblockKey = () => new URL(".tachyon-adblock", self.registration.scope).href;
+  async function getAdblock() {
+    if (adblockOn !== void 0) return adblockOn;
+    try {
+      const r = await (await caches.open("tachyon-config")).match(adblockKey());
+      adblockOn = r ? await r.text() !== "0" : true;
+    } catch {
+      adblockOn = true;
+    }
+    return adblockOn;
+  }
+  async function setAdblock(on) {
+    adblockOn = on;
+    try {
+      await (await caches.open("tachyon-config")).put(adblockKey(), new Response(on ? "1" : "0"));
+    } catch {
+    }
+  }
+  function cosmeticFor(target) {
+    const ask = transport2.fetch({ m: "GET", u: "tachyon:adblock?cosmetic=" + encodeURIComponent(target.href), h: [] }, null).then((r) => new Response(r.body).json()).catch(() => null);
+    return Promise.race([ask, new Promise((res) => setTimeout(() => res(null), 1500))]);
+  }
+  async function cosmeticMarkup(c, target) {
+    if (!c) return "";
+    let out = "";
+    if (c.hide?.length) {
+      const css = c.hide.map((sel) => `${sel}{display:none!important}`).join("\n").replace(/<\/style/gi, "<\\/style");
+      out += `<style data-tachyon-adblock>${css}</style>`;
+    }
+    if (c.script) {
+      const code = await rewriteJs(await loadRewriter(), `(function(){
+${c.script}
+})();`, target.href, false);
+      out += `<script data-tachyon-adblock>${code.replace(/<\/script/gi, "<\\/script")}<\/script>`;
+    }
+    return out;
+  }
   var ice;
   var iceKey = () => new URL(".tachyon-ice", self.registration.scope).href;
   async function getIce() {
@@ -4115,6 +4162,7 @@ self.onmessage = async (e) => {
   }
   function errorPage(req, target, e) {
     const code = e instanceof RelayError ? e.code : "error";
+    if (code === "blocked") return req.mode === "navigate" ? new Response("<!doctype html>", { headers: { "content-type": "text/html" } }) : Response.error();
     const message = e instanceof Error ? e.message : String(e);
     if (req.mode !== "navigate") return new Response(null, { status: 502, statusText: code });
     const esc = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);

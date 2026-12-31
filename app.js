@@ -47,6 +47,7 @@ const DEFAULTS = {
   pauseWhileBrowsing: true,
   search: 'duckduckgo',
   restoreTabs: true,
+  adblock: true,
   showShortcuts: true,
   shortcuts: [],
   lock: '',
@@ -83,7 +84,7 @@ const cloak = new Cloak({
   },
 });
 // Settings that follow your account between browsers (the connection and lock stay per browser).
-const SYNCED = ['theme', 'background', 'speed', 'accent', 'motion', 'pauseWhileBrowsing', 'search', 'restoreTabs', 'showShortcuts', 'shortcuts', 'cloak'];
+const SYNCED = ['theme', 'background', 'speed', 'accent', 'motion', 'pauseWhileBrowsing', 'search', 'restoreTabs', 'adblock', 'showShortcuts', 'shortcuts', 'cloak'];
 const save = () => {
   localStorage.setItem('tachyon:settings', JSON.stringify(settings));
   if (api.signedIn) api.save('settings', Object.fromEntries(SYNCED.map((k) => [k, settings[k]])));
@@ -219,6 +220,8 @@ async function connect() {
         : null;
     turn();
     setInterval(turn, 12 * 3600 * 1000);
+    // Ad and tracker blocking (uBlock Origin's lists, run on the relay).
+    proxy.setAdblock?.(settings.adblock !== false).catch(() => {});
     refreshStatus();
     setInterval(refreshStatus, 15000);
   } catch (e) {
@@ -916,6 +919,7 @@ function closeSettings() {
 function renderSettings(animate = false) {
   const set = (k, v, { reconnect = false } = {}) => {
     settings[k] = v;
+    if (k === 'adblock') proxy?.setAdblock?.(!!v).catch(() => {});
     save();
     apply();
     renderSettings();
@@ -1002,6 +1006,7 @@ function renderSettings(animate = false) {
     rows = [
       row('Search engine', 'Used for anything that is not an address.', engine),
       row('Reopen tabs on start', 'Bring back your tabs next time.', toggle('restoreTabs')),
+      row('Block ads and trackers', "uBlock Origin's filter lists, updated daily. Applies to pages you open next.", toggle('adblock')),
       row('Shortcuts on the home screen', 'Quick links under the search bar.', toggle('showShortcuts')),
     ];
   } else if (section === 'cloak') {
