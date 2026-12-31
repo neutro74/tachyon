@@ -3993,7 +3993,7 @@ self.onmessage = async (e) => {
       let out;
       switch (kind) {
         case "html":
-          out = rw2.rewrite_html(hasPlugins() ? await runHtml(target.href, text) : text, target.href, await injection(target, topLevel) + await cosmeticMarkup(cosmetic ? await cosmetic : null, target));
+          out = rw2.rewrite_html(hasPlugins() ? await runHtml(target.href, text) : text, target.href, await injection(target, topLevel) + await cosmeticMarkup(await cosmeticSoon(cosmetic), target));
           outHeaders.set("content-type", "text/html; charset=utf-8");
           break;
         case "css":
@@ -4091,10 +4091,19 @@ self.onmessage = async (e) => {
     } catch {
     }
   }
+  var cosmeticCache = new Map();
   function cosmeticFor(target) {
-    const ask = transport2.fetch({ m: "GET", u: "tachyon:adblock?cosmetic=" + encodeURIComponent(target.href), h: [] }, null).then((r) => new Response(r.body).json()).catch(() => null);
-    return Promise.race([ask, new Promise((res) => setTimeout(() => res(null), 1500))]);
+    const host = target.hostname;
+    const hit = cosmeticCache.get(host);
+    if (hit && Date.now() - hit.t < 30 * 60 * 1e3) return hit.v;
+    const v = transport2.fetch({ m: "GET", u: "tachyon:adblock?cosmetic=" + encodeURIComponent(target.href), h: [] }, null).then((r) => new Response(r.body).json()).catch(() => {
+      cosmeticCache.delete(host);
+      return null;
+    });
+    cosmeticCache.set(host, { t: Date.now(), v });
+    return v;
   }
+  var cosmeticSoon = (c) => c ? Promise.race([c, new Promise((res) => setTimeout(() => res(null), 500))]) : Promise.resolve(null);
   async function cosmeticMarkup(c, target) {
     if (!c) return "";
     let out = "";
