@@ -207,6 +207,18 @@ async function connect() {
     } else sessionStorage.removeItem('tachyon:isolate');
     proxy.on('newtab', ({ url }) => newTab(url));
     proxy.on('transport', (m) => status(m));
+    // WebRTC in proxied pages goes through the Pi's TURN relay (server: /api/relay/turn), so sites
+    // never see this device's address and calls work where UDP is blocked. Refreshed well before the
+    // credential's day is up.
+    const turn = () =>
+      api.signedIn && api.ready
+        ? api
+            .req('/api/relay/turn', { method: 'POST', body: {} })
+            .then((r) => proxy.setIceServers?.(r.iceServers))
+            .catch(() => {})
+        : null;
+    turn();
+    setInterval(turn, 12 * 3600 * 1000);
     refreshStatus();
     setInterval(refreshStatus, 15000);
   } catch (e) {

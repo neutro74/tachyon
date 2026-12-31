@@ -1047,6 +1047,9 @@
       return this.ask({ type: "nav-referrer", url: new URL(url).href, referrer }).catch(() => {
       });
     }
+    setIceServers(servers) {
+      return this.ask({ type: "ice", servers });
+    }
     ask(msg) {
       const sw = this.registration.active;
       if (!sw) return Promise.reject(new Error("Tachyon service worker is not active"));
@@ -1215,6 +1218,32 @@ self.onmessage = async (e) => {
     } catch {
       return new TextDecoder("utf-8").decode(bytes);
     }
+  }
+  function installRtc(ctx) {
+    const { W } = ctx;
+    const servers = ctx.cfg.i;
+    if (!servers?.length) return;
+    const policy = (config) => ({ ...config || {}, iceServers: servers, iceTransportPolicy: "relay" });
+    for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"]) {
+      const Real = W[name];
+      if (typeof Real !== "function" || Real.__tcRtc) continue;
+      const Fake = mask(function(config, ...rest) {
+        if (!new.target) throw new W.TypeError("Failed to construct 'RTCPeerConnection': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+        return Reflect.construct(Real, [policy(config), ...rest], new.target);
+      }, Real);
+      Fake.prototype = Real.prototype;
+      Object.setPrototypeOf(Fake, Real);
+      Object.defineProperty(Fake, "__tcRtc", { value: true });
+      Object.defineProperty(Real.prototype, "constructor", { value: Fake, writable: true, configurable: true });
+      Object.defineProperty(W, name, { value: Fake, writable: true, configurable: true });
+    }
+    method(
+      W.RTCPeerConnection?.prototype,
+      "setConfiguration",
+      (orig) => function(config) {
+        return orig.call(this, policy(config));
+      }
+    );
   }
   var URL_ATTR = {
     img: "src",
@@ -3130,6 +3159,7 @@ self.onmessage = async (e) => {
       if (host2) installBlank(W, ctx, host2);
     }
     installMessaging(ctx);
+    installRtc(ctx);
     installWebSocket(ctx);
     installStorage(ctx);
     const host = shellHost(W, parentOf);
@@ -3677,6 +3707,9 @@ self.onmessage = async (e) => {
         case "status":
           reply({ mode: transport2.mode, setting: modeSetting, relay: relayUrl });
           break;
+        case "ice":
+          setIce(Array.isArray(m2.servers) ? m2.servers : null).then(() => reply(true));
+          break;
         case "nav-referrer": {
           const u = safeURL(String(m2.url));
           const r = safeURL(String(m2.referrer));
@@ -4030,6 +4063,27 @@ self.onmessage = async (e) => {
   }
   var hasPlugins = () => plugins.length > 0;
   var pageMode = () => modeSetting === "auto" && transport2.mode === "http" ? "http" : modeSetting;
+  var ice;
+  var ICE_KEY = new URL(".tachyon-ice", self.registration.scope).href;
+  async function getIce() {
+    if (ice !== void 0) return ice;
+    try {
+      const r = await (await caches.open("tachyon-config")).match(ICE_KEY);
+      ice = r ? await r.json() : null;
+    } catch {
+      ice = null;
+    }
+    return ice ?? null;
+  }
+  async function setIce(servers) {
+    ice = servers;
+    try {
+      const c = await caches.open("tachyon-config");
+      if (servers) await c.put(ICE_KEY, new Response(JSON.stringify(servers)));
+      else await c.delete(ICE_KEY);
+    } catch {
+    }
+  }
   async function injection(target, topLevel) {
     const config = {
       u: target.href,
@@ -4038,7 +4092,8 @@ self.onmessage = async (e) => {
       k: relayKey,
       m: pageMode(),
       c: jar.forHost(target.hostname),
-      t: topLevel
+      t: topLevel,
+      i: await getIce()
     };
     const runtime = `<script src="${scriptPath}" data-tachyon="${attr(JSON.stringify(config))}"><\/script>`;
     return hasPlugins() ? runtime + await runInject(target.href) : runtime;
