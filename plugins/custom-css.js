@@ -2,7 +2,7 @@
 (() => {
   const STYLES = [
     [/./, ''], // every site
-    [/(^|\.)wikipedia\.org$/, '.vector-body { font-size: 17px; line-height: 1.7 }'],
+    [/(^|\.)wikipedia\.org$/, '.vector-body { font-size: 17px !important; line-height: 1.7 !important }'],
   ];
   tachyon.use({
     name: 'custom-css',
