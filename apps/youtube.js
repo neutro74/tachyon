@@ -52,7 +52,7 @@ export function mount(view, ctx, args) {
   const card = (v, i = 0) =>
     el(
       'button',
-      { class: 'yt-card', style: `--i:${i}`, onclick: () => go({ view: 'watch', id: v.id }), oncontextmenu: (e) => (e.preventDefault(), ctx.open(`https://www.youtube.com/watch?v=${v.id}`)) },
+      { class: 'yt-card', style: `--i:${i}`, onclick: () => go({ view: 'watch', id: v.id }) },
       el('span', { class: 'yt-thumb' }, el('img', { src: img(v.thumb), alt: '', loading: 'lazy', onload: (e) => e.target.classList.add('ok') }), v.duration || v.live ? el('span', { class: `yt-dur ${v.live ? 'live' : ''}` }, v.live ? 'LIVE' : v.duration) : ''),
       el(
         'span',
@@ -227,7 +227,6 @@ export function mount(view, ctx, args) {
           el('button', { class: 'yt-owner', onclick: () => v.channel.id && go({ view: 'channel', id: v.channel.id }) }, v.channel.avatar ? el('img', { src: img(v.channel.avatar), alt: '' }) : '', el('span', {}, el('strong', {}, v.channel.name), el('span', { class: 'muted small' }, v.channel.subscribers))),
           el('span', { class: 'spacer' }),
           summarize,
-          el('button', { class: 'chip', onclick: () => ctx.open(`https://www.youtube.com/watch?v=${id}`) }, 'Open on YouTube'),
           el('button', { class: 'chip', onclick: () => ctx.openApp('music', { play: { id, title: v.title, artists: [{ name: v.channel.name }], thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` } }) }, 'Play in Music'),
         ),
         summary,

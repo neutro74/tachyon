@@ -79,7 +79,8 @@ export function createPlayer(stage, ctx, id, { short = false, autoplay = true, o
         if (gone) return stream.destroy();
         const { hls, Hls } = stream;
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
-          const quality = el('select', { title: 'Quality', onchange: () => (hls.currentLevel = +quality.value) }, el('option', { value: -1 }, 'Auto'), ...hls.levels.map((l, i) => el('option', { value: i }, `${l.height}p${l.frameRate > 35 ? Math.round(l.frameRate) : ''}`)).reverse());
+          const quality = el('select', { title: 'Quality', onchange: () => (hls.currentLevel = +quality.value) }, el('option', { value: -1 }, 'Auto'), // One entry per name: where two levels share it, the better one.
+            ...[...new Map(hls.levels.map((l, i) => [`${l.height}p${l.frameRate > 35 ? Math.round(l.frameRate) : ''}`, i]))].reverse().map(([name, i]) => el('option', { value: i }, name)));
           bar.append(quality);
           if (v.live) bar.prepend(el('button', { class: 'yt-golive', title: 'Skip to live', onclick: () => ((video.currentTime = hls.liveSyncPosition ?? video.currentTime), play()) }, 'LIVE'));
           play();
