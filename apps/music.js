@@ -1,10 +1,10 @@
-// Music: YouTube Music's catalogue through the app server. Songs play in a hidden YouTube player
-// loaded through Tachyon, driven directly (it is same-origin through the proxy). A mini player
-// follows you to other tabs.
+// Music: YouTube Music's catalogue through the app server. A song's audio stream plays in an <audio>
+// element, fetched through the relay. A mini player shows over other tabs while something plays.
 
 import { el, icon, ICONS, dialog } from '../ui.js';
 import { empty, errorBox, spinner, swap } from './common.js';
 import { appById, appIcon } from './index.js';
+import { attachStream } from './player.js';
 
 const I = {
   play: '<path d="M5 3.2v9.6L12.6 8z" fill="currentColor" stroke-linejoin="round"/>',
@@ -245,8 +245,8 @@ export function mount(view, ctx, args) {
   let queue = [];
   let index = -1;
   let now = null;
-  let frame = null;
-  let video = null;
+  let video = null; // the <audio> element
+  let stream = null; // hls, for the few tracks without a plain audio file
   let playing = false;
   let volume = Number(localStorage.getItem('tachyon:music:volume') || 1);
   let panel = 'queue';
@@ -271,49 +271,42 @@ export function mount(view, ctx, args) {
   function load() {
     now = queue[index];
     if (!now) return;
-    video = null;
     renderBar();
     renderSide();
     for (const r of body.querySelectorAll('.m-row')) r.classList.toggle('on', r.dataset.id === now.id);
     if (!ctx.proxy) return toast('Not connected to a relay');
-    const url = `https://www.youtube.com/embed/${now.id}?autoplay=1&controls=0&rel=0&playsinline=1`;
-    const p = frame?.window?.document?.querySelector('#movie_player');
-    if (p?.loadVideoById) {
-      try {
-        p.loadVideoById(now.id);
-        attach();
-        return;
-      } catch {}
-    }
-    frame?.destroy();
-    frame = ctx.proxy.frame(engineBox);
-    frame.on('load', attach);
-    frame.go(url, { referrer: `${location.origin}/` });
     mediaSession();
+    play(now);
   }
-  let attachTimer = 0;
-  function attach() {
-    clearInterval(attachTimer);
-    const started = Date.now();
-    attachTimer = setInterval(() => {
-      let v = null;
-      try {
-        v = frame.window.document.querySelector('video');
-      } catch {}
-      if (v && v !== video) {
-        video = v;
-        v.volume = volume;
-        v.addEventListener('timeupdate', tick);
-        v.addEventListener('play', () => ((playing = true), paintPlay()));
-        v.addEventListener('pause', () => ((playing = false), paintPlay()));
-        v.addEventListener('ended', next);
-        v.play().catch(() => {});
-        playing = !v.paused;
-        paintPlay();
-      }
-      if (video?.currentTime > 0 || Date.now() - started > 20000) clearInterval(attachTimer);
-    }, 300);
-    mediaSession();
+  // One <audio> element for the whole queue, fed straight from the song's audio stream.
+  async function play(track) {
+    const audio = (video ||= engine());
+    stream?.destroy();
+    stream = null;
+    audio.pause();
+    try {
+      const v = await api.get(`/api/yt/play/${track.id}`);
+      if (now !== track) return; // skipped on while it loaded
+      if (v.audio) audio.src = ctx.proxy.encode(v.audio);
+      else if (v.hls) {
+        const s = await attachStream(audio, ctx, v.hls);
+        if (now !== track) return s.destroy();
+        stream = s;
+      } else throw new Error('No audio stream was found');
+      await audio.play().catch(() => {});
+    } catch (e) {
+      if (now === track) toast(e.message);
+    }
+  }
+  function engine() {
+    const a = new Audio();
+    engineBox.append(a);
+    a.volume = volume;
+    a.addEventListener('timeupdate', tick);
+    a.addEventListener('play', () => ((playing = true), paintPlay()));
+    a.addEventListener('pause', () => ((playing = false), paintPlay()));
+    a.addEventListener('ended', next);
+    return a;
   }
   function toggle() {
     if (!video) return now && load();
@@ -476,8 +469,9 @@ export function mount(view, ctx, args) {
     back: () => at > 0 && go(history[--at], false),
     forward: () => at < history.length - 1 && go(history[++at], false),
     destroy: () => {
-      clearInterval(attachTimer);
-      frame?.destroy();
+      stream?.destroy();
+      video?.pause();
+      video?.removeAttribute('src');
       mini.remove();
       document.removeEventListener('tachyon:tab', showMini);
       removeEventListener('keydown', onKey);

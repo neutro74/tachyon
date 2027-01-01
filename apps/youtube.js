@@ -1,7 +1,8 @@
-// YouTube: browse and search through the app server's YouTube API; videos play in YouTube's own
-// player, loaded through Tachyon.
+// YouTube: browse, search, live streams and Shorts through the app server's YouTube API, played in
+// Tachyon's own player (player.js).
 
 import { el, icon, ICONS } from '../ui.js';
+import { createPlayer } from './player.js';
 import { debounce, empty, errorBox, md, setMd, spinner, swap } from './common.js';
 
 const TOPIC_NAMES = { popular: 'Popular', music: 'Music', gaming: 'Gaming', news: 'News', sports: 'Sports', learning: 'Learning', science: 'Science', tech: 'Tech', comedy: 'Comedy', cooking: 'Cooking' };
@@ -36,9 +37,12 @@ export function mount(view, ctx, args) {
     player?.destroy();
     player = null;
     body.scrollTop = 0;
-    const path = state.view === 'watch' ? `watch/${state.id}` : state.view === 'channel' ? `channel/${state.id}` : state.view === 'search' ? `search/${encodeURIComponent(state.q)}` : '';
+    const path = state.view === 'shorts' ? 'shorts' : state.view === 'live' ? 'live' : state.view === 'watch' ? `watch/${state.id}` : state.view === 'channel' ? `channel/${state.id}` : state.view === 'search' ? `search/${encodeURIComponent(state.q)}` : '';
     ctx.setPath(path);
+    body.classList.toggle('yt-shorts-body', state.view === 'shorts');
     if (state.view === 'watch') watch(state.id);
+    else if (state.view === 'shorts') shorts(state.id);
+    else if (state.view === 'live') live();
     else if (state.view === 'channel') channel(state.id);
     else if (state.view === 'search') results(state.q);
     else home(state.topic || 'popular');
@@ -79,12 +83,82 @@ export function mount(view, ctx, args) {
     return b;
   };
 
+  const tabs = (topics, on) =>
+    el(
+      'div',
+      { class: 'chips yt-chips' },
+      el('button', { class: `chip ${on === 'live' ? 'on' : ''}`, onclick: () => go({ view: 'live' }) }, 'Live'),
+      el('button', { class: 'chip', onclick: () => go({ view: 'shorts' }) }, 'Shorts'),
+      ...topics.map((t) => el('button', { class: `chip ${t === on ? 'on' : ''}`, onclick: () => go({ view: 'home', topic: t }) }, TOPIC_NAMES[t] || t)),
+    );
+
+  async function live() {
+    ctx.setTitle('Live · YouTube');
+    loading();
+    try {
+      const r = await api.get('/api/yt/live', { signal: busy.signal });
+      const box = el('div', { class: 'yt-page' }, tabs(Object.keys(TOPIC_NAMES).filter((t) => t !== 'tech' && t !== 'cooking'), 'live'), grid(r.items));
+      box.append(more(r.next, (n) => api.get(`/api/yt/live?next=${encodeURIComponent(n)}`), box));
+      swap(body, box);
+    } catch (e) {
+      if (e.name !== 'AbortError') swap(body, errorBox(e, () => go(history[at], false)));
+    }
+  }
+
+  // Shorts: one to a screen; scroll (or the arrow keys) for the next.
+  async function shorts(startId) {
+    ctx.setTitle('Shorts · YouTube');
+    loading();
+    try {
+      let r = await api.get('/api/yt/shorts', { signal: busy.signal });
+      const feed = el('div', { class: 'yt-shorts', tabindex: '0' });
+      let current = null;
+      let fetching = false;
+      const show = (page) => {
+        if (current === page) return;
+        current = page;
+        player?.destroy();
+        for (const p of feed.children) p.firstChild.replaceChildren(el('img', { src: img(p.dataset.thumb), alt: '' }));
+        player = createPlayer(page.firstChild, ctx, page.dataset.id, { short: true });
+        if (page.nextElementSibling === null || page.nextElementSibling.nextElementSibling === null) extend();
+      };
+      const seen = new IntersectionObserver((es) => es.forEach((e) => e.intersectionRatio > 0.6 && !busyNow.aborted && show(e.target)), { root: feed, threshold: 0.6 });
+      const busyNow = busy.signal;
+      busyNow.addEventListener('abort', () => seen.disconnect());
+      const add = (items) => {
+        for (const v of items) {
+          const page = el('div', { class: 'yt-short', 'data-id': v.id, 'data-thumb': v.thumb }, el('div', { class: 'yt-short-stage' }, el('img', { src: img(v.thumb), alt: '', loading: 'lazy' })), el('div', { class: 'yt-short-info' }, el('strong', {}, v.title), el('span', { class: 'muted small' }, v.views)));
+          feed.append(page);
+          seen.observe(page);
+        }
+      };
+      async function extend() {
+        if (fetching || !r.next) return;
+        fetching = true;
+        try {
+          r = await api.get(`/api/yt/shorts?next=${encodeURIComponent(r.next)}`, { signal: busyNow });
+          add(r.items.filter((v) => ![...feed.children].some((p) => p.dataset.id === v.id)));
+        } catch {}
+        fetching = false;
+      }
+      feed.addEventListener('keydown', (e) => {
+        const to = e.key === 'ArrowDown' ? current?.nextElementSibling : e.key === 'ArrowUp' ? current?.previousElementSibling : null;
+        if (to) (e.preventDefault(), to.scrollIntoView({ behavior: 'smooth' }));
+      });
+      add(startId ? [{ id: startId, title: '', views: '', thumb: `https://i.ytimg.com/vi/${startId}/frame0.jpg` }, ...r.items.filter((v) => v.id !== startId)] : r.items);
+      swap(body, el('div', { class: 'yt-shorts-wrap' }, el('button', { class: 'chip yt-back', onclick: () => go({ view: 'home' }) }, 'Back'), feed));
+      feed.focus();
+    } catch (e) {
+      if (e.name !== 'AbortError') swap(body, errorBox(e, () => go(history[at], false)));
+    }
+  }
+
   async function home(topic) {
     ctx.setTitle('YouTube');
     loading();
     try {
       const r = await api.get(`/api/yt/home?topic=${topic}`, { signal: busy.signal });
-      const chips = el('div', { class: 'chips yt-chips' }, ...r.topics.map((t) => el('button', { class: `chip ${t === r.topic ? 'on' : ''}`, onclick: () => go({ view: 'home', topic: t }) }, TOPIC_NAMES[t] || t)));
+      const chips = tabs(r.topics, r.topic);
       const box = el('div', { class: 'yt-page' }, chips, grid(r.items));
       box.append(more(r.next, (n) => api.get(`/api/yt/search?next=${encodeURIComponent(n)}`), box));
       swap(body, box);
@@ -120,12 +194,8 @@ export function mount(view, ctx, args) {
     const info = el('div', { class: 'yt-info' }, el('div', { class: 'yt-skeleton' }));
     const side = el('div', { class: 'yt-related' });
     swap(body, el('div', { class: 'yt-watch' }, el('div', { class: 'yt-main' }, stage, info), side));
-    if (ctx.proxy) {
-      player = ctx.proxy.frame(stage);
-      player.iframe.classList.add('yt-frame');
-      player.on('load', () => stage.querySelector('.app-loading')?.remove());
-      player.go(`https://www.youtube.com/embed/${id}?autoplay=1&rel=0&modestbranding=1&playsinline=1`, { referrer: `${location.origin}/` });
-    } else stage.replaceChildren(empty('Not connected', 'Videos play through your relay.'));
+    if (ctx.proxy) player = createPlayer(stage, ctx, id);
+    else stage.replaceChildren(empty('Not connected', 'Videos play through your relay.'));
     try {
       const v = await api.get(`/api/yt/video/${id}`, { signal: busy.signal });
       ctx.setTitle(v.title);
@@ -217,8 +287,8 @@ export function mount(view, ctx, args) {
     suggest.classList.remove('on');
     const text = q.value.trim();
     if (!text) return;
-    const id = text.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{11})/)?.[1];
-    go(id ? { view: 'watch', id } : { view: 'search', q: text });
+    const id = text.match(/(?:v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/)?.[1];
+    go(id ? { view: /shorts\//.test(text) ? 'shorts' : 'watch', id } : { view: 'search', q: text });
     q.blur();
   };
   search.addEventListener('submit', (e) => (e.preventDefault(), submit()));
@@ -227,6 +297,8 @@ export function mount(view, ctx, args) {
     const [kind, id] = a.path || [];
     if (a.watch) return { view: 'watch', id: a.watch };
     if (kind === 'watch' && id) return { view: 'watch', id };
+    if (kind === 'shorts') return { view: 'shorts', id };
+    if (kind === 'live') return { view: 'live' };
     if (kind === 'channel' && id) return { view: 'channel', id };
     if (kind === 'search' && id) return { view: 'search', q: id };
     if (a.q) return { view: 'search', q: a.q };
