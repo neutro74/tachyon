@@ -7,7 +7,6 @@ const SECTIONS = [
   ['overview', 'Overview'],
   ['people', 'People'],
   ['invites', 'Invites'],
-  ['games', 'Games'],
   ['chat', 'Chat'],
   ['announce', 'Announce'],
 ];
@@ -44,7 +43,7 @@ export function toggleAdmin(api, toast) {
   function go(id) {
     section = id;
     paintNav();
-    ({ overview, people, invites, games, chat, announce })[id]();
+    ({ overview, people, invites, chat, announce })[id]();
   }
 
   async function overview() {
@@ -94,7 +93,6 @@ export function toggleAdmin(api, toast) {
         try {
           await api.post(`/api/admin/users/${encodeURIComponent(u.username)}`, change);
           Object.assign(u, change);
-          if ('games' in change) u.games = change.games || u.admin;
           r.replaceWith(row(u));
         } catch (e) {
           fail(e);
@@ -106,7 +104,6 @@ export function toggleAdmin(api, toast) {
         { class: `admin-person ${u.banned ? 'banned' : ''}` },
         avatar({ ...u, avatar: u.avatar }, 34),
         el('div', { class: 'admin-who' }, el('div', {}, el('strong', {}, u.name), u.admin ? el('span', { class: 'badge' }, 'Admin') : '', u.banned ? el('span', { class: 'badge danger' }, 'Banned') : ''), el('div', { class: 'muted small' }, `@${u.username} · ${u.seen ? `seen ${ago(u.seen)}` : 'never signed in'} · ${u.messages} messages`)),
-        el('label', { class: 'admin-switch' }, el('span', {}, 'Games'), sw(u.games, 'Games', { games: !u.gamesFromList }, u.admin)),
         el('label', { class: 'admin-switch' }, el('span', {}, 'Banned'), sw(u.banned, 'Banned', { banned: !u.banned }, u.admin)),
         el('button', { class: 'icon', title: 'More', onclick: (e) => more(e, u) }, icon('<circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/>')),
       );
@@ -179,44 +176,6 @@ export function toggleAdmin(api, toast) {
                 ),
               )
             : [empty('No invites yet', '')]),
-        );
-      } catch (e) {
-        list.replaceChildren(empty('Could not load', e.message));
-      }
-    }
-    load();
-  }
-
-  async function games() {
-    const list = el('div', { class: 'admin-list' }, el('div', { class: 'app-loading rel' }, spinner()));
-    const name = el('input', { class: 'field', placeholder: 'Username', spellcheck: 'false' });
-    const add = el('form', { class: 'admin-add' }, name, el('button', { class: 'button primary' }, 'Give access'));
-    swap(pane, header('Games'), el('p', { class: 'muted' }, 'The game library is private. Admins can always play; give anyone else access here.'), add, list);
-    add.onsubmit = async (e) => {
-      e.preventDefault();
-      if (!name.value.trim()) return name.focus();
-      try {
-        await api.post(`/api/admin/users/${encodeURIComponent(name.value.trim())}`, { games: true });
-        name.value = '';
-        load();
-      } catch (err) {
-        fail(err);
-      }
-    };
-    async function load() {
-      try {
-        const { users } = await api.get('/api/admin/users?q=');
-        const players = users.filter((u) => u.games);
-        list.replaceChildren(
-          ...players.map((u) =>
-            el(
-              'div',
-              { class: 'admin-person' },
-              avatar(u, 30),
-              el('div', { class: 'admin-who' }, el('strong', {}, u.name), el('div', { class: 'muted small' }, `@${u.username}${u.admin ? ' · admin' : ''}`)),
-              u.admin ? '' : el('button', { class: 'button', onclick: () => api.post(`/api/admin/users/${encodeURIComponent(u.username)}`, { games: false }).then(load, fail) }, 'Remove'),
-            ),
-          ),
         );
       } catch (e) {
         list.replaceChildren(empty('Could not load', e.message));
