@@ -33,12 +33,20 @@ export const PLUGINS = [
   ]],
   ['Your own code', [
     ['custom-css', 'Custom CSS', 'Your styles on the sites you choose.', [{ key: 'css', label: 'CSS', placeholder: 'body { font-size: 18px !important }', area: true }, sites]],
-    ['userscripts', 'Userscripts', 'Your JavaScript, run before each page. Only add code you trust.', [{ key: 'code', label: 'JavaScript', placeholder: 'console.log(host)', area: true }, sites]],
+    ['userscripts', 'Userscripts', 'Your JavaScript, run before each page. Only add code you trust.', [{ key: 'scripts', scripts: true }]],
     ['request-log', 'Request log', 'Logs each request in the service worker console, for debugging.'],
   ]],
 ];
 
 const ALL = PLUGINS.flatMap(([, group]) => group);
+
+export const MAX_SCRIPTS = 10;
+/** The saved userscripts: a list (a single script from before there were several becomes the first). */
+export function userscripts(settings) {
+  const saved = settings.pluginOptions?.userscripts || {};
+  if (Array.isArray(saved.scripts)) return saved.scripts;
+  return saved.code ? [{ id: 'first', name: '', code: saved.code, sites: saved.sites || '', on: true }] : [];
+}
 
 /** The Tachyon.start options for what's switched on. */
 export function pluginStart(settings) {
@@ -47,6 +55,10 @@ export function pluginStart(settings) {
   const pluginOptions = {};
   for (const [id, , , fields] of ALL) {
     if (!fields || !on.includes(id)) continue;
+    if (id === 'userscripts') {
+      pluginOptions[id] = { scripts: userscripts(settings).filter((s) => s.on !== false && s.code).map((s) => ({ code: s.code, sites: list(s.sites) })) };
+      continue;
+    }
     const saved = settings.pluginOptions?.[id] || {};
     pluginOptions[id] = Object.fromEntries(fields.map((f) => [f.key, f.list ? list(saved[f.key]) : saved[f.key] || '']));
   }

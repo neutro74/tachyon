@@ -3,7 +3,7 @@
 // Voice channels carry audio over the chat connection itself (voice.js: no WebRTC).
 
 import { el, icon, ICONS, contextMenu, dialog } from '../ui.js';
-import { avatar, clock, empty, md, spinner, swap, signInForm } from './common.js';
+import { avatar, clock, empty, isImage, md, mediaUrl, spinner, swap, signInForm } from './common.js';
 import { Voice } from './voice.js';
 
 const I = {
@@ -69,8 +69,46 @@ export async function mount(view, ctx, args) {
       people.set(name, r.profile);
       paintMessages();
       renderRooms();
+      renderOnline();
     } catch {}
     return people.get(name);
+  }
+
+  // Profiles
+
+  async function showProfile(name) {
+    if (!name) return;
+    let p = people.get(name) || { username: name, name };
+    try {
+      p = (await api.get(`/api/users/${encodeURIComponent(name)}`)).profile;
+      people.set(name, p);
+    } catch {}
+    dialog((close) => {
+      const banner = el('div', { class: 'card-banner' });
+      banner.style.background = (p.banner || '').split(',')[0] || 'var(--surface-3)';
+      if (p.banner?.includes(',') && !isImage(p.banner)) banner.style.background = `linear-gradient(120deg, ${p.banner})`;
+      if (isImage(p.banner)) mediaUrl(p.banner).then((src) => src && (banner.style.background = `center / cover no-repeat url("${src}")`));
+      const mine = p.username === me;
+      return el(
+        'div',
+        { class: 'profile-card' },
+        banner,
+        el('div', { class: 'card-face' }, avatar(p, 84)),
+        el('div', { class: 'card-name' }, p.name || p.username),
+        el('div', { class: 'card-user' }, [`@${p.username}`, p.pronouns].filter(Boolean).join(' · ')),
+        p.status ? el('div', { class: 'card-status' }, p.status) : '',
+        p.bio ? el('p', { class: 'card-bio' }, p.bio) : '',
+        el(
+          'div',
+          { class: 'actions' },
+          el('button', { type: 'button', class: 'button', onclick: close }, 'Close'),
+          el('span', { class: 'spacer' }),
+          mine
+            ? el('button', { class: 'button primary', onclick: () => (close(), ctx.openApp('profile')) }, 'Edit profile')
+            : el('button', { class: 'button primary', onclick: () => (close(), dmWith(p.username)) }, 'Message'),
+        ),
+      );
+    });
   }
 
   // Sidebar
@@ -108,8 +146,8 @@ export async function mount(view, ctx, args) {
             { class: 'chat-voice-people' },
             ...members.map((m) =>
               el(
-                'div',
-                { class: `chat-voice-person ${voice.speaking.has(m.user) ? 'speaking' : ''}`, 'data-voice-user': m.user },
+                'button',
+                { class: `chat-voice-person ${voice.speaking.has(m.user) ? 'speaking' : ''}`, 'data-voice-user': m.user, onclick: () => showProfile(m.user) },
                 avatar(people.get(m.user) || { username: m.user }, 20),
                 el('span', {}, people.get(m.user)?.name || m.user),
                 m.deaf ? el('span', { class: 'chat-voice-flag', title: 'Deafened' }, icon(I.deaf)) : m.muted ? el('span', { class: 'chat-voice-flag', title: 'Muted' }, icon(I.micOff)) : '',
@@ -130,7 +168,7 @@ export async function mount(view, ctx, args) {
     paintVoiceBar();
   }
   function renderOnline() {
-    onlineList.replaceChildren(...[...online].map((n) => el('button', { class: 'chat-person', onclick: () => n !== me && dmWith(n) }, avatar(people.get(n) || { username: n }, 22), el('span', {}, people.get(n)?.name || n))));
+    onlineList.replaceChildren(...[...online].map((n) => el('button', { class: 'chat-person', onclick: () => showProfile(n) }, avatar(people.get(n) || { username: n }, 22), el('span', {}, people.get(n)?.name || n))));
   }
   function paintSpeaking() {
     for (const n of channelList.querySelectorAll('[data-voice-user]')) n.classList.toggle('speaking', voice.speaking.has(n.dataset.voiceUser));
@@ -249,7 +287,7 @@ export async function mount(view, ctx, args) {
     ctx.setTitle(r.kind === 'dm' ? r.name : `#${r.name}`);
     ctx.setPath(`${r.id}`);
     title.replaceChildren(
-      r.kind === 'dm' ? avatar(people.get(r.name) || { username: r.name }, 28) : el('span', { class: 'chat-hash big' }, '#'),
+      r.kind === 'dm' ? el('button', { class: 'chat-face', title: r.name, onclick: () => showProfile(r.name) }, avatar(people.get(r.name) || { username: r.name }, 28)) : el('span', { class: 'chat-hash big' }, '#'),
       el('div', { class: 'chat-title-text' }, el('div', { class: 'chat-room-title' }, r.name), r.topic ? el('div', { class: 'muted small' }, r.topic) : ''),
       r.manage ? el('button', { class: 'icon', title: 'Edit channel', onclick: () => channelDialog(r) }, icon(ICONS.edit)) : '',
     );
@@ -297,7 +335,7 @@ export async function mount(view, ctx, args) {
       out.push(text.slice(last, at));
       const name = m[2];
       const mine = name.toLowerCase() === me.toLowerCase() || /^(everyone|here)$/i.test(name);
-      out.push(el('span', { class: `chat-mention ${mine ? 'me' : ''}`, onclick: () => name !== me && !/^(everyone|here|ai)$/i.test(name) && dmWith(name) }, `@${name}`));
+      out.push(el('span', { class: `chat-mention ${mine ? 'me' : ''}`, onclick: () => !/^(everyone|here|ai)$/i.test(name) && showProfile(name) }, `@${name}`));
       last = at + name.length + 1;
     }
     out.push(text.slice(last));
@@ -306,18 +344,19 @@ export async function mount(view, ctx, args) {
 
   function message(m, grouped) {
     const mine = m.user === me;
-    const p = m.bot ? { name: m.bot, username: 'ai' } : people.get(m.user) || { username: m.user, name: m.user };
+    const p = m.bot ? { name: m.bot, username: 'ai' } : people.get(m.user) || { username: m.user, name: m.user || 'Deleted user' };
+    const open = m.bot || !m.user ? null : () => showProfile(m.user);
     const replied = m.reply ? messages.find((x) => x.id === m.reply) : null;
     const pinged = !mine && !m.bot && mentionsMe(m.body);
     return el(
       'div',
       { class: `chat-msg ${grouped ? 'grouped' : ''} ${m.bot ? 'bot' : ''} ${pinged ? 'mentioned' : ''}`, 'data-id': String(m.id), oncontextmenu: (e) => menu(e, m, mine) },
-      grouped ? el('span', { class: 'chat-time-side' }, clock(m.created)) : m.bot ? el('span', { class: 'avatar ai-avatar', style: '--s:36px' }, icon(ICONS.sparkle)) : avatar(p, 36),
+      grouped ? el('span', { class: 'chat-time-side' }, clock(m.created)) : m.bot ? el('span', { class: 'avatar ai-avatar', style: '--s:36px' }, icon(ICONS.sparkle)) : el('button', { class: 'chat-face', title: p.name || p.username || '', onclick: open }, avatar(p, 36)),
       el(
         'div',
         { class: 'chat-content' },
-        replied ? el('div', { class: 'chat-replied' }, `↪ ${replied.bot || replied.user}: ${replied.body.slice(0, 80)}`) : '',
-        grouped ? '' : el('div', { class: 'chat-head' }, el('span', { class: 'chat-name', style: p.accent ? `color:color-mix(in oklab, ${p.accent} 60%, var(--ink))` : '' }, p.name || p.username), m.bot ? el('span', { class: 'badge' }, 'AI') : '', el('span', { class: 'chat-time' }, clock(m.created))),
+        replied ? el('div', { class: 'chat-replied' }, `↪ ${replied.bot || replied.user || 'Deleted user'}: ${replied.body.slice(0, 80)}`) : '',
+        grouped ? '' : el('div', { class: 'chat-head' }, el('span', { class: `chat-name ${open ? 'link' : ''}`, onclick: open, style: p.accent ? `color:color-mix(in oklab, ${p.accent} 60%, var(--ink))` : '' }, p.name || p.username), m.bot ? el('span', { class: 'badge' }, 'AI') : '', el('span', { class: 'chat-time' }, clock(m.created))),
         m.bot ? md(m.body, (u) => ctx.open(u)) : body(m.body),
         m.edited ? el('span', { class: 'chat-edited' }, '(edited)') : '',
       ),
@@ -330,6 +369,7 @@ export async function mount(view, ctx, args) {
     contextMenu(e, [
       { label: 'Reply', action: () => reply(m) },
       { label: 'Copy text', action: () => navigator.clipboard.writeText(m.body).then(() => toast('Copied')) },
+      ...(m.user ? [{ label: 'View profile', action: () => showProfile(m.user) }] : []),
       ...(m.user && !mine ? [{ label: `Message ${m.user}`, action: () => dmWith(m.user) }, { label: `Mention ${m.user}`, action: () => mention(m.user) }] : []),
       ...(mine ? ['-', { label: 'Edit', action: () => edit(m) }, { label: 'Delete', action: () => api.post(`/api/chat/messages/${m.id}/delete`).catch((err) => toast(err.message)) }] : []),
     ]);
@@ -346,7 +386,7 @@ export async function mount(view, ctx, args) {
   }
   function paintReply() {
     replyBar.hidden = !replyTo;
-    if (replyTo) replyBar.replaceChildren(el('span', {}, `Replying to ${replyTo.bot || replyTo.user}`), el('button', { onclick: () => ((replyTo = null), paintReply()) }, icon(ICONS.close)));
+    if (replyTo) replyBar.replaceChildren(el('span', {}, `Replying to ${replyTo.bot || replyTo.user || 'Deleted user'}`), el('button', { onclick: () => ((replyTo = null), paintReply()) }, icon(ICONS.close)));
   }
   function edit(m) {
     dialog((close) => {

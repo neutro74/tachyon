@@ -5,7 +5,7 @@ import { Cloak, CLOAK_DEFAULTS, PRESETS } from './cloak.js';
 import { Api } from './api.js';
 import { APPS, appById, appIcon, parseAppUrl } from './apps/index.js';
 import { chatNotifier } from './chat-notify.js';
-import { PLUGINS, pluginStart } from './plugins.js';
+import { MAX_SCRIPTS, PLUGINS, pluginStart, userscripts } from './plugins.js';
 import { avatar, errorBox, setMediaApi, setMediaBase, spinner } from './apps/common.js';
 
 // Settings
@@ -1103,6 +1103,39 @@ function renderSettings(animate = false) {
       clearTimeout(pluginTimer);
       pluginTimer = setTimeout(applyPlugins, 400);
     };
+    const saveScripts = (scripts) => {
+      settings.pluginOptions = { ...settings.pluginOptions, userscripts: { scripts } };
+      change();
+    };
+    const edit = (id, key, value) => saveScripts(userscripts(settings).map((s) => (s.id === id ? { ...s, [key]: value } : s)));
+    const scriptList = () => {
+      const scripts = userscripts(settings);
+      return el(
+        'div',
+        { class: 'plugin-fields', 'data-key': 'userscripts-fields' },
+        ...scripts.map((s, i) => {
+          const name = el('input', { type: 'text', class: 'script-name', placeholder: `Script ${i + 1}`, spellcheck: 'false', maxlength: '60', 'data-script': 'name' });
+          const where = el('input', { type: 'text', placeholder: 'Every site. Or: wikipedia.org, youtube.com', spellcheck: 'false', maxlength: '1000', 'data-script': 'sites' });
+          const code = el('textarea', { rows: '4', placeholder: 'console.log(host)', spellcheck: 'false', maxlength: '5000', 'data-script': 'code' });
+          for (const [input, key] of [[name, 'name'], [where, 'sites'], [code, 'code']]) {
+            input.value = s[key] || '';
+            input.addEventListener('change', () => edit(s.id, key, input.value));
+          }
+          const enabled = el('button', {
+            class: `toggle ${s.on !== false ? 'on' : ''}`,
+            role: 'switch',
+            'aria-checked': String(s.on !== false),
+            'aria-label': `Run ${s.name || `script ${i + 1}`}`,
+            onclick: () => (edit(s.id, 'on', userscripts(settings).find((x) => x.id === s.id)?.on === false), renderSettings()),
+          });
+          const remove = el('button', { class: 'button', onclick: () => (saveScripts(userscripts(settings).filter((x) => x.id !== s.id)), renderSettings()) }, 'Delete');
+          return el('div', { class: 'script-card', 'data-key': `script-${s.id}` }, el('div', { class: 'script-head' }, name, enabled, remove), el('label', {}, el('span', {}, 'Only on these sites'), where), el('label', {}, el('span', {}, 'JavaScript'), code));
+        }),
+        scripts.length < MAX_SCRIPTS
+          ? el('button', { class: 'button script-add', 'data-key': 'add-script', onclick: () => (saveScripts([...userscripts(settings), { id: Math.random().toString(36).slice(2, 8), name: '', sites: '', code: '', on: true }]), renderSettings()) }, 'Add a script')
+          : el('div', { class: 'desc' }, `That is the most there can be: ${MAX_SCRIPTS} scripts.`),
+      );
+    };
     rows = [el('div', { class: 'desc plugin-note', 'data-key': 'note' }, 'Changes apply to pages you open or reload from now on.')];
     for (const [group, plugins] of PLUGINS) {
       rows.push(el('h3', { 'data-key': group }, group));
@@ -1121,6 +1154,10 @@ function renderSettings(animate = false) {
         });
         rows.push(row(name, what, button));
         if (!fields || !on(id)) continue;
+        if (fields[0].scripts) {
+          rows.push(scriptList());
+          continue;
+        }
         rows.push(
           el(
             'div',

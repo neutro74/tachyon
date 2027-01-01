@@ -14,7 +14,7 @@ Tachyon.start({
   plugins: ['plugins/block-sites.js', 'plugins/userscripts.js'],
   pluginOptions: {
     'block-sites': { sites: ['tiktok.com'] },
-    userscripts: { code: 'console.log(host)', sites: ['example.com'] },
+    userscripts: { scripts: [{ code: 'console.log(host)', sites: ['example.com'] }, { code: 'console.log(1)' }] },
     // also: 'custom-css': { css, sites }, language: { language: 'fr-FR' }
   },
 });
