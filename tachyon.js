@@ -1298,9 +1298,9 @@ self.onmessage = async (e) => {
       return w && w !== u && isProxied(w) ? w : null;
     };
     const blobCache = new Map();
-    const blobFor = (proxied, kind) => {
+    const blobFor = (proxied, kind, depth = 0) => {
       const abs = new W.URL(proxied, host.location.href).href;
-      const key = kind + " " + abs;
+      const key = kind + (kind === "style" ? depth : "") + " " + abs;
       const cached = blobCache.get(key);
       if (cached) return cached;
       const p = host.fetch(abs, { credentials: "include" }).then(async (r) => {
@@ -1312,7 +1312,7 @@ self.onmessage = async (e) => {
           body = rw2().rewrite_js(await r.text(), site, kind === "module");
           type = "text/javascript";
         } else if (kind === "style") {
-          body = rw2().rewrite_css(await r.text(), site);
+          body = await inlineCss(rw2().rewrite_css(await r.text(), site), abs, depth);
           type = "text/css";
         } else body = await r.arrayBuffer();
         return host.URL.createObjectURL(new host.Blob([body], { type }));
@@ -1320,6 +1320,58 @@ self.onmessage = async (e) => {
       blobCache.set(key, p);
       p.catch(() => blobCache.delete(key));
       return p;
+    };
+    const CSS_URL = /url\(\s*(['"]?)([^'")]*?)\1\s*\)/gi;
+    const CSS_IMPORT = /@import\s+(?:url\(\s*)?(['"]?)([^'")\s;]+)\1/gi;
+    const inlineCss = async (css, base = host.location.href, depth = 0) => {
+      if (!/url\(|@import/i.test(css)) return css;
+      const imports = new Set(Array.from(css.matchAll(CSS_IMPORT), (m) => m[2]));
+      const jobs = new Map();
+      const want = (u) => {
+        if (jobs.has(u) || !u.trim() || u.trim().startsWith("#")) return;
+        const isImport = imports.has(u);
+        let p = null;
+        try {
+          p = proxiedForm(new W.URL(u, base).href);
+        } catch {
+        }
+        jobs.set(u, p && !(isImport && depth >= 4) ? blobFor(p, isImport ? "style" : "raw", depth + 1).catch(() => null) : Promise.resolve(null));
+      };
+      for (const u of imports) want(u);
+      for (const m of css.matchAll(CSS_URL)) want(m[2]);
+      if (!jobs.size) return css;
+      const done = new Map(await Promise.all(Array.from(jobs, async ([u, p]) => [u, await p])));
+      return css.replace(CSS_IMPORT, (all, _q, u) => done.get(u) ? `@import "${done.get(u)}"` : all).replace(CSS_URL, (all, _q, u) => done.get(u) ? `url("${done.get(u)}")` : all);
+    };
+    const styleText = new WeakMap();
+    const styleAttr = new WeakMap();
+    const fixStyle = (el) => {
+      const text = el.textContent || "";
+      if (styleText.get(el) === text || !/url\(|@import/i.test(text)) return;
+      styleText.set(el, text);
+      inlineCss(text).then(
+        (t) => {
+          if (t === text || el.textContent !== text) return;
+          styleText.set(el, t);
+          el.textContent = t;
+        },
+        () => {
+        }
+      );
+    };
+    const fixStyleAttr = (el) => {
+      const v = raw(el, "style");
+      if (!v || styleAttr.get(el) === v || !/url\(/i.test(v)) return;
+      styleAttr.set(el, v);
+      inlineCss(v).then(
+        (t) => {
+          if (t === v || raw(el, "style") !== v) return;
+          styleAttr.set(el, t);
+          el.setAttribute("style", t);
+        },
+        () => {
+        }
+      );
     };
     const held = new WeakSet();
     const runScript = (s) => {
@@ -1399,7 +1451,11 @@ self.onmessage = async (e) => {
     const scan = (root) => {
       if (root?.nodeType !== 1) return;
       swap(root);
+      if (root.localName === "style") fixStyle(root);
+      if (root.hasAttribute?.("style")) fixStyleAttr(root);
       for (const el of root.querySelectorAll?.("script[src],img[src],input[src],audio[src],video[src],source[src],track[src],embed[src],link[href]") ?? []) swap(el);
+      for (const el of root.querySelectorAll?.("style") ?? []) fixStyle(el);
+      for (const el of root.querySelectorAll?.('[style*="url("]') ?? []) fixStyleAttr(el);
     };
     const relay = (() => {
       try {
@@ -1421,10 +1477,13 @@ self.onmessage = async (e) => {
       fence(doc);
       new W.MutationObserver((list) => {
         for (const m of list) {
-          if (m.type === "attributes") swap(m.target);
-          else m.addedNodes.forEach((n) => scan(n));
+          if (m.type === "attributes") m.attributeName === "style" ? fixStyleAttr(m.target) : swap(m.target);
+          else {
+            if (m.target.localName === "style") fixStyle(m.target);
+            m.addedNodes.forEach((n) => scan(n));
+          }
         }
-      }).observe(doc, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "href"] });
+      }).observe(doc, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "href", "style"] });
       scan(doc.documentElement);
     };
     watch(W.document);
