@@ -692,3 +692,10 @@ body.gated #home, body.gated #corner, body.gated #bar { visibility: hidden; }
 }
 #apps.badge-mention::after, #apps2.badge-mention::after, .launcher-app.badge-mention::after { background: #f0506e; color: #fff; }
 .launcher-app.has-badge::after { top: 6px; right: 12px; }
+
+/* Settings: plugins */
+.plugin-note { color: var(--muted); font-size: 12.5px; }
+.plugin-fields { display: grid; gap: 10px; padding: 4px 0 14px; border-bottom: 1px solid var(--line); }
+.plugin-fields label { display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
+.plugin-fields input, .plugin-fields textarea { width: 100%; box-sizing: border-box; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--line); background: color-mix(in oklab, var(--ink) 5%, var(--bg)); color: var(--ink); font: 13px/1.5 ui-monospace, monospace; outline: none; resize: vertical; }
+.plugin-fields input:focus, .plugin-fields textarea:focus { border-color: color-mix(in oklab, var(--accent) 40%, transparent); }

@@ -5,6 +5,7 @@ import { Cloak, CLOAK_DEFAULTS, PRESETS } from './cloak.js';
 import { Api } from './api.js';
 import { APPS, appById, appIcon, parseAppUrl } from './apps/index.js';
 import { chatNotifier } from './chat-notify.js';
+import { PLUGINS, pluginStart } from './plugins.js';
 import { avatar, errorBox, setMediaApi, setMediaBase, spinner } from './apps/common.js';
 
 // Settings
@@ -48,6 +49,8 @@ const DEFAULTS = {
   pauseWhileBrowsing: true,
   chatNotify: 'mentions',
   chatMuted: [],
+  plugins: [],
+  pluginOptions: {},
   search: 'duckduckgo',
   restoreTabs: true,
   adblock: true,
@@ -87,7 +90,7 @@ const cloak = new Cloak({
   },
 });
 // Settings that follow your account between browsers (the connection and lock stay per browser).
-const SYNCED = ['theme', 'background', 'speed', 'accent', 'motion', 'pauseWhileBrowsing', 'search', 'restoreTabs', 'adblock', 'showShortcuts', 'shortcuts', 'cloak', 'chatNotify', 'chatMuted'];
+const SYNCED = ['theme', 'background', 'speed', 'accent', 'motion', 'pauseWhileBrowsing', 'search', 'restoreTabs', 'adblock', 'showShortcuts', 'shortcuts', 'cloak', 'chatNotify', 'chatMuted', 'plugins', 'pluginOptions'];
 const save = () => {
   localStorage.setItem('tachyon:settings', JSON.stringify(settings));
   if (api.signedIn) api.save('settings', Object.fromEntries(SYNCED.map((k) => [k, settings[k]])));
@@ -98,11 +101,13 @@ setMediaApi(api);
 async function pullSettings() {
   const v = await api.load('settings');
   if (!v) return save();
+  const plugins = JSON.stringify(pluginStart(settings));
   for (const k of SYNCED) if (k in v) settings[k] = k === 'cloak' ? { ...CLOAK_DEFAULTS, ...v[k] } : v[k];
   localStorage.setItem('tachyon:settings', JSON.stringify(settings));
   apply();
   cloak.apply();
   if (document.body.classList.contains('settings')) renderSettings();
+  if (proxy && JSON.stringify(pluginStart(settings)) !== plugins) applyPlugins();
 }
 let wasSignedIn = api.signedIn;
 api.onChange(() => {
@@ -206,6 +211,16 @@ matchMedia('(prefers-color-scheme: light)').addEventListener('change', apply);
 // Proxy
 
 let proxy = null;
+const startOptions = async () => ({ relay: settings.relay, key: await relayKey(), transport: settings.transport, search: SEARCH[settings.search][1], ...pluginStart(settings) });
+/** Plugins live in the service worker: starting again swaps in one with the new set, without a reload. */
+async function applyPlugins() {
+  try {
+    await Tachyon.start(await startOptions());
+    proxy?.setAdblock?.(settings.adblock !== false).catch(() => {});
+  } catch (e) {
+    toast(`Could not apply plugins: ${e.message}`);
+  }
+}
 async function connect() {
   if (!settings.relay) {
     status('down');
@@ -214,7 +229,7 @@ async function connect() {
     return;
   }
   try {
-    proxy = await Tachyon.start({ relay: settings.relay, key: await relayKey(), transport: settings.transport, search: SEARCH[settings.search][1] });
+    proxy = await Tachyon.start(await startOptions());
     // The service worker serves Tachyon cross-origin isolated (proxied pages need SharedArrayBuffer
     // for synchronous XHR). A version's first visit loads before the worker is in charge: reload once.
     if (!self.crossOriginIsolated && navigator.serviceWorker?.controller) {
@@ -940,11 +955,13 @@ function devtools(tab = active) {
 }
 
 let section = 'appearance';
+let pluginTimer = 0;
 const SECTIONS = [
   ['appearance', 'Appearance'],
   ['browsing', 'Browsing'],
   ['cloak', 'Cloak'],
   ['privacy', 'Privacy'],
+  ['plugins', 'Plugins'],
   ['connection', 'Connection'],
   ['about', 'About'],
 ];
@@ -1078,6 +1095,49 @@ function renderSettings(animate = false) {
       row('Export', 'Settings, shortcuts, tabs and cookies, as a file you can import anywhere.', el('button', { class: 'button', onclick: exportData }, 'Export')),
       row('Import', 'Load a file you exported. Your sign-ins come with it.', el('button', { class: 'button', onclick: importData }, 'Import')),
     ];
+  } else if (section === 'plugins') {
+    const on = (id) => (settings.plugins || []).includes(id);
+    const change = () => {
+      save();
+      // One new service worker for a burst of clicks.
+      clearTimeout(pluginTimer);
+      pluginTimer = setTimeout(applyPlugins, 400);
+    };
+    rows = [el('div', { class: 'desc plugin-note', 'data-key': 'note' }, 'Changes apply to pages you open or reload from now on.')];
+    for (const [group, plugins] of PLUGINS) {
+      rows.push(el('h3', { 'data-key': group }, group));
+      for (const [id, name, what, fields] of plugins) {
+        const button = el('button', {
+          class: `toggle ${on(id) ? 'on' : ''}`,
+          role: 'switch',
+          'aria-label': name,
+          'aria-checked': String(on(id)),
+          'data-plugin': id,
+          onclick: () => {
+            settings.plugins = on(id) ? settings.plugins.filter((p) => p !== id) : [...(settings.plugins || []), id];
+            change();
+            renderSettings();
+          },
+        });
+        rows.push(row(name, what, button));
+        if (!fields || !on(id)) continue;
+        rows.push(
+          el(
+            'div',
+            { class: 'plugin-fields', 'data-key': `${id}-fields` },
+            ...fields.map((f) => {
+              const input = el(f.area ? 'textarea' : 'input', { ...(f.area ? { rows: '4' } : { type: 'text' }), placeholder: f.placeholder, spellcheck: 'false', maxlength: f.area ? '16000' : '2000', 'data-plugin-field': `${id}.${f.key}` });
+              input.value = settings.pluginOptions?.[id]?.[f.key] || '';
+              input.addEventListener('change', () => {
+                settings.pluginOptions = { ...settings.pluginOptions, [id]: { ...settings.pluginOptions?.[id], [f.key]: input.value } };
+                change();
+              });
+              return el('label', {}, el('span', {}, f.label), input);
+            }),
+          ),
+        );
+      }
+    }
   } else if (section === 'connection') {
     rows = [
       row('Status', '', el('span', { id: 'connection', class: 'muted' }, connection)),
@@ -1106,7 +1166,7 @@ function renderSettings(animate = false) {
     banner.removeAttribute('id');
     banner.classList.add('about-banner');
     rows = [
-      el('div', { class: 'about' }, banner, el('div', { class: 'desc' }, 'A web proxy built for speed. Version 1.1.0.')),
+      el('div', { class: 'about' }, banner, el('div', { class: 'desc' }, 'A web proxy built for speed. Version 1.2.0.')),
       el('h3', {}, 'Source code'),
       ...[
         ['Tachyon', 'The whole site, to host yourself.', 'https://github.com/neutro74/tachyon-demo'],
@@ -1257,7 +1317,11 @@ function importData() {
     try {
       const data = JSON.parse(await input.files[0].text());
       if (data.tachyon !== 1) throw new Error('not a Tachyon export');
+      // A file never switches userscripts on or brings code with it: that has to be typed in here.
+      const own = { plugins: settings.plugins.includes('userscripts'), code: settings.pluginOptions?.userscripts };
       Object.assign(settings, data.settings, { lock: settings.lock });
+      settings.plugins = [...(Array.isArray(settings.plugins) ? settings.plugins : []).filter((p) => p !== 'userscripts'), ...(own.plugins ? ['userscripts'] : [])];
+      settings.pluginOptions = { ...settings.pluginOptions, userscripts: own.code };
       save();
       if (Array.isArray(data.tabs)) localStorage.setItem('tachyon:tabs', JSON.stringify(data.tabs));
       if (Array.isArray(data.cookies) && proxy) await proxy.importCookies(data.cookies);
@@ -1402,7 +1466,7 @@ function reconnectSoon() {
   reconnectTimer = setTimeout(async () => {
     if (!settings.relay) return;
     persist();
-    await Tachyon.start({ relay: settings.relay, key: await relayKey(), transport: settings.transport, search: SEARCH[settings.search][1] });
+    await Tachyon.start(await startOptions());
     location.reload();
   }, 600);
 }

@@ -6,7 +6,19 @@ Each file here is one plugin. Put the ones you want on your site and name them w
 Tachyon.start({ relay, key, plugins: ['plugins/strip-tracking.js', 'plugins/dark-mode.js'] });
 ```
 
-The build copies them to `dist/plugins/`. Settings are constants at the top of each file.
+The build copies them to `dist/plugins/`. Some take settings, given when you start:
+
+```js
+Tachyon.start({
+  relay, key,
+  plugins: ['plugins/block-sites.js', 'plugins/userscripts.js'],
+  pluginOptions: {
+    'block-sites': { sites: ['tiktok.com'] },
+    userscripts: { code: 'console.log(host)', sites: ['example.com'] },
+    // also: 'custom-css': { css, sites }, language: { language: 'fr-FR' }
+  },
+});
+```
 
 | Plugin | What it does |
 |---|---|

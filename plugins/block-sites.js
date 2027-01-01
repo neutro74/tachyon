@@ -1,6 +1,6 @@
-// Blocks sites (focus time, or keeping a shared proxy tidy). Edit BLOCKED; subdomains are included.
+// Blocks sites (focus time, or keeping a shared proxy tidy). Set pluginOptions['block-sites'].sites, or edit BLOCKED; subdomains are included.
 (() => {
-  const BLOCKED = ['tiktok.com', 'instagram.com'];
+  const BLOCKED = tachyon.options?.['block-sites']?.sites ?? ['tiktok.com', 'instagram.com'];
   const blocked = (host) => BLOCKED.some((d) => host === d || host.endsWith('.' + d));
   tachyon.use({
     name: 'block-sites',

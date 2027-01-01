@@ -1,6 +1,6 @@
-// Asks sites for another language than your browser's. Set LANGUAGE to the one you want.
+// Asks sites for another language than your browser's. Set pluginOptions.language.language, or LANGUAGE.
 (() => {
-  const LANGUAGE = 'en-GB';
+  const LANGUAGE = tachyon.options?.language?.language || 'en-GB';
   // The function runs in the page, before the site's own scripts.
   const run = (fn, ...args) => `<script>(${fn})(...${JSON.stringify(args).replace(/</g, '\\u003c')})</script>`;
 
