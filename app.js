@@ -4,6 +4,7 @@ import { DevTools } from './devtools.js';
 import { Cloak, CLOAK_DEFAULTS, PRESETS } from './cloak.js';
 import { Api } from './api.js';
 import { APPS, appById, appIcon, parseAppUrl } from './apps/index.js';
+import { chatNotifier } from './chat-notify.js';
 import { avatar, errorBox, setMediaApi, setMediaBase, spinner } from './apps/common.js';
 
 // Settings
@@ -45,6 +46,8 @@ const DEFAULTS = {
   accent: '',
   motion: 'full',
   pauseWhileBrowsing: true,
+  chatNotify: 'mentions',
+  chatMuted: [],
   search: 'duckduckgo',
   restoreTabs: true,
   adblock: true,
@@ -84,7 +87,7 @@ const cloak = new Cloak({
   },
 });
 // Settings that follow your account between browsers (the connection and lock stay per browser).
-const SYNCED = ['theme', 'background', 'speed', 'accent', 'motion', 'pauseWhileBrowsing', 'search', 'restoreTabs', 'adblock', 'showShortcuts', 'shortcuts', 'cloak'];
+const SYNCED = ['theme', 'background', 'speed', 'accent', 'motion', 'pauseWhileBrowsing', 'search', 'restoreTabs', 'adblock', 'showShortcuts', 'shortcuts', 'cloak', 'chatNotify', 'chatMuted'];
 const save = () => {
   localStorage.setItem('tachyon:settings', JSON.stringify(settings));
   if (api.signedIn) api.save('settings', Object.fromEntries(SYNCED.map((k) => [k, settings[k]])));
@@ -109,17 +112,32 @@ api.onChange(() => {
   renderAccount();
 });
 
-// Announcements from an admin reach everyone who is signed in.
+// Announcements from an admin reach everyone who is signed in, and chat notifications (unread
+// counts, DMs and @mentions: chat-notify.js) work whether or not the Chat app is open. One connection.
 let live = null;
+const chatNotes = chatNotifier({ api, settings, save: () => save(), notice: (...a) => notice(...a), openChat: (id) => openChat(id) });
 function listen() {
   live?.close();
-  live = api.signedIn ? api.live((e) => e.t === 'announce' && notice(e.text, e.from)) : null;
+  chatNotes.stop();
+  live = api.signedIn
+    ? api.live((e) => {
+        if (e.t === 'announce') notice(e.text, e.from);
+        chatNotes.handle(e);
+      })
+    : null;
+  if (live) chatNotes.start();
 }
-function notice(text, from, { action, stay = false } = {}) {
+/** Chat, at a room: the Chat tab if there is one, or a new one. */
+function openChat(id) {
+  const tab = tabs.find((t) => t.app?.id === 'chat');
+  if (tab) openApp(tab, `tachyon://chat/${id}`);
+  else newTab(`tachyon://chat/${id}`);
+}
+function notice(text, from, { action, stay = false, title } = {}) {
   const n = el(
     'div',
     { class: 'notice', role: 'status' },
-    el('div', { class: 'notice-from' }, from === null ? 'Tachyon' : from ? `Announcement from ${from}` : 'Announcement'),
+    el('div', { class: 'notice-from' }, title || (from === null ? 'Tachyon' : from ? `Announcement from ${from}` : 'Announcement')),
     el('div', { class: 'notice-text' }, text),
     action ? el('button', { class: 'button primary notice-action', onclick: action[1] }, action[0]) : '',
     el('button', { class: 'icon', title: 'Dismiss', onclick: () => gone() }, icon(ICONS.close)),
@@ -611,6 +629,7 @@ function appContext(tab, app) {
       persist();
     },
     signIn: () => newTab('tachyon://profile'),
+    chat: chatNotes,
     focus: () => select(tab),
     openSettings: (to) => openSettings(to),
   };
@@ -687,7 +706,7 @@ function toggleLauncher(anchor) {
       'div',
       { class: 'launcher-grid' },
       ...APPS.filter((a) => a.id !== 'profile').map((a, i) =>
-        el('button', { class: 'launcher-app', style: `--i:${i}`, onclick: () => openHere(`tachyon://${a.id}`) }, el('span', { class: 'app-icon' }, appIcon(a, 22)), el('span', { class: 'app-name' }, a.name)),
+        el('button', { class: 'launcher-app', style: `--i:${i}`, ...(a.id === 'chat' ? { 'data-app-badge': 'chat' } : {}), onclick: () => openHere(`tachyon://${a.id}`) }, el('span', { class: 'app-icon' }, appIcon(a, 22)), el('span', { class: 'app-name' }, a.name)),
       ),
     ),
     el(
@@ -698,6 +717,7 @@ function toggleLauncher(anchor) {
     ),
   );
   document.body.append(panel);
+  chatNotes.paint(); // the Chat app's unread count
   requestAnimationFrame(() => panel.classList.add('on'));
   setTimeout(() => addEventListener('pointerdown', launcherOutside, true));
 }
@@ -1006,6 +1026,18 @@ function renderSettings(animate = false) {
     rows = [
       row('Search engine', 'Used for anything that is not an address.', engine),
       row('Reopen tabs on start', 'Bring back your tabs next time.', toggle('restoreTabs')),
+      row('Chat notifications', 'When to be told about new messages. Unread counts show either way.', seg('chatNotify', [['mentions', 'DMs and @mentions'], ['all', 'Everything'], ['off', 'Off']])),
+      row(
+        'Desktop notifications',
+        'For chat while Tachyon is in the background.',
+        !('Notification' in window)
+          ? el('span', { class: 'muted' }, 'Not in this browser')
+          : Notification.permission === 'granted'
+            ? el('span', { class: 'muted' }, 'On')
+            : Notification.permission === 'denied'
+              ? el('span', { class: 'muted' }, 'Blocked: allow them in the address bar')
+              : el('button', { class: 'button', onclick: () => Notification.requestPermission().then(() => renderSettings()) }, 'Allow'),
+      ),
       row('Block ads and trackers', "uBlock Origin's filter lists, updated daily. Applies to pages you open next.", toggle('adblock')),
       row('Shortcuts on the home screen', 'Quick links under the search bar.', toggle('showShortcuts')),
     ];

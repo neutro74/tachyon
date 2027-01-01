@@ -680,3 +680,13 @@ body:not(.chrome) .notice { top: 20px; }
 #gate .signin-wrap { min-height: 0; padding: 0; }
 body.gated #home, body.gated #corner, body.gated #bar { visibility: hidden; }
 .notice-action { grid-column: 1; justify-self: start; margin-top: 8px; height: 32px; }
+
+/* Unread chat on the menu button and the Chat app (chat-notify.js) */
+#apps.has-badge, #apps2.has-badge, .launcher-app.has-badge { position: relative; }
+#apps.has-badge::after, #apps2.has-badge::after, .launcher-app.has-badge::after {
+  content: attr(data-badge); position: absolute; top: -3px; right: -3px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  display: grid; place-items: center; font-size: 10px; font-weight: 700; line-height: 1; background: var(--ink); color: var(--bg);
+  box-shadow: 0 0 0 2px var(--bg); pointer-events: none; animation: pop-in 300ms var(--spring);
+}
+#apps.badge-mention::after, #apps2.badge-mention::after, .launcher-app.badge-mention::after { background: #f0506e; color: #fff; }
+.launcher-app.has-badge::after { top: 4px; right: 10px; }

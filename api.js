@@ -235,20 +235,25 @@ export class Api {
   // One connection for the whole page, shared by everyone listening (the shell's chat notifications
   // and the Chat app): it closes when the last listener does.
 
-  live(onEvent) {
+  /** `onBinary`: binary frames (voice audio), which only come over a WebSocket. */
+  live(onEvent, { onBinary } = {}) {
     if (!this._live || this._live.token !== this.token) {
       this._live?.close();
       this._live = this._openLive();
     }
     const L = this._live;
     L.listeners.add(onEvent);
+    if (onBinary) L.binary.add(onBinary);
     return {
       send: (msg) => L.send(msg),
+      /** A binary frame, if there's a WebSocket (false when long-polling). */
+      sendBinary: (buf) => L.sendBinary(buf),
       get mode() {
         return L.mode;
       },
       close: () => {
         L.listeners.delete(onEvent);
+        if (onBinary) L.binary.delete(onBinary);
         if (!L.listeners.size) {
           L.close();
           if (this._live === L) this._live = null;
@@ -259,6 +264,7 @@ export class Api {
 
   _openLive() {
     const listeners = new Set();
+    const binary = new Set();
     const token = this.token;
     let ws = null;
     let stopped = false;
@@ -298,7 +304,14 @@ export class Api {
         return poll();
       }
       ws.onopen = () => (opened = true);
-      ws.onmessage = (m) => handle(JSON.parse(m.data));
+      ws.binaryType = 'arraybuffer';
+      ws.onmessage = (m) => {
+        if (typeof m.data !== 'string') {
+          for (const f of binary) f(m.data);
+          return;
+        }
+        handle(JSON.parse(m.data));
+      };
       ws.onclose = () => {
         if (stopped) return;
         if (!opened) return poll();
@@ -308,7 +321,15 @@ export class Api {
     open();
     return {
       listeners,
+      binary,
       token,
+      sendBinary: (buf) => {
+        if (ws?.readyState !== 1 || polling) return false;
+        // Voice is real time: a backed-up socket drops frames rather than queueing delay.
+        if (ws.bufferedAmount > 64 * 1024) return true;
+        ws.send(buf);
+        return true;
+      },
       send: (msg) => {
         if (ws?.readyState === 1 && !polling) return ws.send(JSON.stringify(msg)), true;
         return false;
