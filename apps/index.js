@@ -10,7 +10,6 @@ export const APPS = [
   { id: 'notes', name: 'Notes', icon: '<path d="M14.5 3.5H6.8A1.8 1.8 0 0 0 5 5.3v13.4a1.8 1.8 0 0 0 1.8 1.8h10.4a1.8 1.8 0 0 0 1.8-1.8V8z"/><path d="M14.5 3.5V8H19M8.5 12.5h7M8.5 16h4.5"/>', load: () => import('./notes.js') },
   { id: 'code', name: 'Code', icon: '<rect x="3" y="4" width="18" height="16" rx="3.5"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4"/>', load: () => import('./code.js') },
   { id: 'html', name: 'HTML', icon: '<rect x="3" y="4" width="18" height="16" rx="3.5"/><path d="M3 8.5h18M10 12l-2 2.25 2 2.25M14 12l2 2.25-2 2.25"/>', load: () => import('./html.js') },
-  { id: 'multitool', name: 'Multitool', icon: '<path d="M12 12v8.500M8.500 15.700a5 5 0 1 1 7 0M5.400 18.600a9.300 9.300 0 1 1 13.200 0"/>', load: () => import('./multitool/index.js') },
   { id: 'profile', name: 'Profile', icon: '<circle cx="12" cy="8.5" r="3.8"/><path d="M4.8 20c1.2-3.6 3.9-5.4 7.2-5.4s6 1.8 7.2 5.4"/>', load: () => import('./profile.js') },
 ];
 
