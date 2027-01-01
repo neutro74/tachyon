@@ -1497,6 +1497,229 @@ self.onmessage = async (e) => {
       }
     );
   }
+  function matcher(arg) {
+    const m = /^\/(.+)\/([a-z]*)$/s.exec(arg.trim());
+    if (m) {
+      try {
+        const re = new RegExp(m[1], m[2]);
+        return (s) => re.test(s);
+      } catch {
+        return () => false;
+      }
+    }
+    return (s) => s.includes(arg);
+  }
+  function attrMatcher(arg) {
+    const at = arg.search(/=(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+    const part = (raw) => {
+      const v = raw.trim().replace(/^"(.*)"$/s, "$1");
+      return /^\/.+\/[a-z]*$/s.test(v) ? matcher(v) : (x) => x === v;
+    };
+    const name = part(at < 0 ? arg : arg.slice(0, at));
+    const value = at < 0 ? () => true : part(arg.slice(at + 1));
+    return (el) => Array.from(el.attributes).some((a) => name(a.name) && value(a.value));
+  }
+  function cssMatcher(arg, W, pseudo) {
+    const i = arg.indexOf(":");
+    if (i < 0) return () => false;
+    const prop = arg.slice(0, i).trim();
+    const test = matcher(arg.slice(i + 1).trim());
+    return (el) => {
+      try {
+        return test(W.getComputedStyle(el, pseudo).getPropertyValue(prop));
+      } catch {
+        return false;
+      }
+    };
+  }
+  function step(op, nodes, W) {
+    const doc = W.document;
+    const all = () => nodes ?? [doc.documentElement];
+    switch (op.type) {
+      case "css-selector": {
+        if (!nodes) return Array.from(doc.querySelectorAll(op.arg));
+        const sel = op.arg.trim();
+        const out = new Set();
+        for (const el of nodes) {
+          if (/^[+~]/.test(sel)) {
+            const rest = sel.slice(1).trim();
+            for (let s = el.nextElementSibling; s; s = s.nextElementSibling) {
+              if (s.matches(rest)) out.add(s);
+              if (sel[0] === "+") break;
+            }
+          } else for (const m of Array.from(el.querySelectorAll(`:scope ${sel}`))) out.add(m);
+        }
+        return [...out];
+      }
+      case "has-text": {
+        const test = matcher(op.arg);
+        return all().filter((el) => test(el.textContent || ""));
+      }
+      case "min-text-length": {
+        const n = Number(op.arg) || 0;
+        return all().filter((el) => (el.textContent || "").length >= n);
+      }
+      case "matches-attr":
+        return all().filter(attrMatcher(op.arg));
+      case "matches-css":
+        return all().filter(cssMatcher(op.arg, W, null));
+      case "matches-css-before":
+        return all().filter(cssMatcher(op.arg, W, "::before"));
+      case "matches-css-after":
+        return all().filter(cssMatcher(op.arg, W, "::after"));
+      case "matches-path": {
+        const l = W.location;
+        return matcher(op.arg)(String(l.pathname) + String(l.search)) ? all() : [];
+      }
+      case "upward": {
+        const n = Number(op.arg);
+        const out = new Set();
+        for (const el of all()) {
+          let up = el;
+          if (Number.isInteger(n) && n > 0) for (let i = 0; i < n && up; i++) up = up.parentElement;
+          else up = el.parentElement?.closest(op.arg) ?? null;
+          if (up) out.add(up);
+        }
+        return [...out];
+      }
+      case "xpath": {
+        const out = new Set();
+        for (const ctx of nodes ?? [doc]) {
+          const r = doc.evaluate(op.arg, ctx, null, 7, null);
+          for (let i = 0; i < r.snapshotLength; i++) {
+            const n = r.snapshotItem(i);
+            if (n?.nodeType === 1) out.add(n);
+          }
+        }
+        return [...out];
+      }
+      default:
+        return [];
+    }
+  }
+  function installCosmetic(ctx, data) {
+    const { W } = ctx;
+    const doc = W.document;
+    const filters = [];
+    for (const s of data.procedural || []) {
+      try {
+        const f = JSON.parse(s);
+        if (Array.isArray(f.selector) && f.selector.length) filters.push(f);
+      } catch {
+      }
+    }
+    const hidden = new WeakSet();
+    const apply = () => {
+      for (const f of filters) {
+        let nodes = null;
+        try {
+          for (const op of f.selector) {
+            nodes = step(op, nodes, W);
+            if (!nodes.length) break;
+          }
+        } catch {
+          continue;
+        }
+        for (const el of nodes || []) {
+          const a = f.action;
+          if (!a) {
+            if (hidden.has(el) && el.style?.getPropertyPriority("display") === "important") continue;
+            hidden.add(el);
+            el.style?.setProperty("display", "none", "important");
+          } else if (a.type === "remove") el.remove();
+          else if (a.type === "style" && a.arg) {
+            for (const decl of a.arg.split(";")) {
+              const i = decl.indexOf(":");
+              if (i > 0) el.style?.setProperty(decl.slice(0, i).trim(), decl.slice(i + 1).replace(/!important/i, "").trim(), "important");
+            }
+          } else if (a.type === "remove-attr" && a.arg) el.removeAttribute(a.arg);
+          else if (a.type === "remove-class" && a.arg) el.classList.remove(a.arg);
+        }
+      }
+    };
+    const style = () => {
+      let el = doc.querySelector("style[data-tachyon-generic]");
+      if (!el) {
+        el = doc.createElement("style");
+        el.setAttribute("data-tachyon-generic", "");
+        (doc.head || doc.documentElement).append(el);
+      }
+      return el;
+    };
+    const asked = new Set();
+    let classes = [];
+    let ids = [];
+    const shown = new Set();
+    const collect = (root) => {
+      const els = root.nodeType === 1 ? [root, ...Array.from(root.querySelectorAll("[class],[id]"))] : Array.from(doc.querySelectorAll("[class],[id]"));
+      for (const el of els) {
+        if (el.id && !asked.has("#" + el.id)) asked.add("#" + el.id), ids.push(el.id);
+        const cl = el.classList;
+        if (cl) {
+          for (let i = 0; i < cl.length; i++) if (!asked.has("." + cl[i])) asked.add("." + cl[i]), classes.push(cl[i]);
+        }
+      }
+    };
+    const ask = () => {
+      if (!data.generic || !classes.length && !ids.length) return;
+      const sw = ctx.controller?.();
+      if (!sw) return;
+      const c = classes.splice(0, 2e3);
+      const i = ids.splice(0, 2e3 - c.length);
+      const ch = new W.MessageChannel();
+      ch.port1.onmessage = (e) => {
+        const add = (Array.isArray(e.data) ? e.data : []).filter((s) => !shown.has(s));
+        if (!add.length) return;
+        for (const s of add) shown.add(s);
+        const sheet = style();
+        sheet.textContent += add.map((s) => `${s}{display:none!important}`).join("\n") + "\n";
+      };
+      sw.postMessage({ type: "cosmetic-generic", u: ctx.href(), c, i }, [ch.port2]);
+      if (classes.length || ids.length) setTimeout(ask, 50);
+    };
+    let queued = false;
+    const pending = [];
+    const run = () => {
+      queued = false;
+      note(observer.takeRecords());
+      if (data.generic) {
+        for (const el of pending.splice(0)) collect(el);
+        ask();
+      }
+      if (filters.length) {
+        observer.disconnect();
+        try {
+          apply();
+        } finally {
+          observe();
+        }
+      }
+    };
+    const schedule = () => {
+      if (queued) return;
+      queued = true;
+      setTimeout(run, 150);
+    };
+    const note = (list) => {
+      for (const m of list) {
+        if (m.type === "attributes") pending.push(m.target);
+        else m.addedNodes.forEach((n) => n.nodeType === 1 && pending.push(n));
+      }
+    };
+    const observer = new W.MutationObserver((list) => {
+      note(list);
+      schedule();
+    });
+    const observe = () => observer.observe(doc, { subtree: true, childList: true, characterData: filters.length > 0, attributes: true, attributeFilter: ["class", "id"] });
+    observe();
+    const start2 = () => {
+      if (data.generic) collect(doc);
+      run();
+    };
+    if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", start2, { once: true });
+    else start2();
+    if (doc.readyState === "loading") schedule();
+  }
   var cookieKey = (c) => `${c.domain};${c.path};${c.name}`;
   function parseSetCookie(header2, url, fromScript = false) {
     const parts = header2.split(";");
@@ -2893,13 +3116,22 @@ self.onmessage = async (e) => {
     ctx.script = cfg.s || "";
     warmSyncHelper(W, W.Worker, cfg.s || "");
     const controlled = !!W.navigator?.serviceWorker?.controller;
+    let cosmeticStarted = false;
     const installed = {
       ctx,
       controlled,
       call: (fn, self2, args) => Reflect.apply(fn, self2, args),
       caller: null,
       rewriter: () => rewriter(cfg.p, W),
-      transport: () => getTransport(ctx)
+      transport: () => getTransport(ctx),
+      cosmetic: (data) => {
+        if (cosmeticStarted) return;
+        cosmeticStarted = true;
+        try {
+          installCosmetic(ctx, data || {});
+        } catch {
+        }
+      }
     };
     Object.defineProperty(W, "__tachyon", { value: installed, enumerable: false, configurable: false, writable: false });
     try {
@@ -3832,6 +4064,9 @@ self.onmessage = async (e) => {
         case "adblock":
           setAdblock(m2.on !== false).then(() => reply(true));
           break;
+        case "cosmetic-generic":
+          cosmeticGeneric(String(m2.u || ""), m2.c, m2.i).then(reply, () => reply([]));
+          break;
         case "ice":
           setIce(Array.isArray(m2.servers) ? m2.servers : null).then(() => reply(true));
           break;
@@ -4228,6 +4463,14 @@ self.onmessage = async (e) => {
     } catch {
     }
   }
+  async function cosmeticGeneric(u, c, i) {
+    if (!await getAdblock()) return [];
+    const names = (v2) => Array.isArray(v2) ? v2.filter((x) => typeof x === "string" && x.length < 200).slice(0, 2e3) : [];
+    const q = JSON.stringify({ u, c: names(c), i: names(i) });
+    const r = await transport2.fetch({ m: "GET", u: "tachyon:adblock?generic=" + encodeURIComponent(q), h: [] }, null);
+    const v = await new Response(r.body).json();
+    return Array.isArray(v.hide) ? v.hide : [];
+  }
   var cosmeticCache = new Map();
   function cosmeticFor(target) {
     const host = target.hostname;
@@ -4253,6 +4496,11 @@ self.onmessage = async (e) => {
 ${c.script}
 })();`, target.href, false);
       out += `<script data-tachyon-adblock>${code.replace(/<\/script/gi, "<\\/script")}<\/script>`;
+    }
+    const procedural = (c.procedural || []).filter((x) => typeof x === "string");
+    if (procedural.length || !c.generichide) {
+      const data = JSON.stringify({ procedural, generic: !c.generichide }).replace(/</g, "\\u003c");
+      out += `<script data-tachyon-adblock>(function(){var s=document.currentScript;try{window.__tachyon.cosmetic(${data})}catch(e){}s&&s.remove()})()<\/script>`;
     }
     return out;
   }
