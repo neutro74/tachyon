@@ -111,22 +111,28 @@ export function codeFrom(text, lang) {
 let mediaBase = '';
 export const setMediaBase = (base) => (mediaBase = (base || '').replace(/\/$/, ''));
 export const media = (u) => (u && u.startsWith('/') && !u.startsWith('//') ? mediaBase + u : u || '');
-// Where the network blocks ordinary requests to the app server, its images come over the API socket
-// (api.fetch) and are shown from blob: URLs instead.
+// A plain image request gets through filters that block the API's requests, so pictures load directly.
+// Where even that fails and the API is going over its socket, an /api/ picture comes that way too and
+// is shown from a blob: URL.
 let mediaApi = null;
 const mediaCache = new Map();
 export const setMediaApi = (api) => (mediaApi = api);
 /** Set an <img>'s src to an app-server image, by whichever way works on this network. */
 export function setImg(img, u) {
-  if (!(mediaApi?.mode === 'socket' && u && u.startsWith('/') && !u.startsWith('//'))) return (img.src = media(u)), img;
-  if (!mediaCache.has(u)) mediaCache.set(u, mediaApi.fetch(u).then((r) => (r.ok ? r.blob() : Promise.reject())).then((b) => URL.createObjectURL(b)));
-  mediaCache.get(u).then((src) => (img.src = src), () => img.dispatchEvent(new Event('error')));
+  if (mediaApi?.mode === 'socket' && u?.startsWith('/api/')) {
+    const fallBack = () => {
+      if (!mediaCache.has(u)) mediaCache.set(u, mediaApi.fetch(u).then((r) => (r.ok ? r.blob() : Promise.reject())).then((b) => URL.createObjectURL(b)));
+      mediaCache.get(u).then((src) => (img.src = src), () => {});
+    };
+    img.addEventListener('error', fallBack, { once: true });
+  }
+  img.src = media(u);
   return img;
 }
 export async function mediaUrl(u) {
-  if (!(mediaApi?.mode === 'socket' && u && u.startsWith('/') && !u.startsWith('//'))) return media(u);
+  if (!(mediaApi?.mode === 'socket' && u?.startsWith('/api/'))) return media(u);
   const img = setImg(new Image(), u);
-  return new Promise((resolve) => ((img.onload = () => resolve(img.src)), (img.onerror = () => resolve(''))));
+  return new Promise((resolve) => ((img.onload = () => resolve(img.src)), setTimeout(() => resolve(img.naturalWidth ? img.src : ''), 12000)));
 }
 export const isImage = (u) => !!u && (u.startsWith('data:image/') || u.startsWith('/api/media/'));
 

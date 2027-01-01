@@ -8,6 +8,13 @@ export class Api {
     this.listeners = new Set();
     // Where ordinary requests to the server are blocked, everything goes over one WebSocket instead.
     this.mode = localStorage.getItem('tachyon:api-mode') === 'socket' ? 'socket' : 'http';
+    // Fallen back before (another network, or a passing failure): see whether ordinary requests work now.
+    this.probe = this.mode === 'socket' ? this.reachable().then((ok) => ok && this.setMode('http')) : null;
+    // A request cut off because the page is going away says nothing about the network.
+    this.leaving = false;
+    addEventListener('beforeunload', () => ((this.leaving = true), setTimeout(() => (this.leaving = false), 5000)));
+    addEventListener('pagehide', () => (this.leaving = true));
+    addEventListener('pageshow', () => (this.leaving = false));
     this.calls = new Map();
     this.seq = 0;
   }
@@ -16,16 +23,33 @@ export class Api {
    * but can't touch WebSockets; there the same requests travel over one socket (server/wsapi.mjs),
    * answered by the same handlers. */
   async fetch(path, init = {}) {
+    await this.probe;
     if (this.mode !== 'socket') {
       try {
         return await fetch(this.base + path, init);
       } catch (e) {
-        if (e.name === 'AbortError') throw e;
-        this.mode = 'socket';
-        localStorage.setItem('tachyon:api-mode', 'socket');
+        if (e.name === 'AbortError' || this.leaving) throw e;
+        // One failure is not a blocked network: switch only if the server can't be reached at all.
+        await new Promise((r) => setTimeout(r, 400));
+        if (this.leaving || (await this.reachable())) throw e;
+        this.setMode('socket');
       }
     }
     return this.socketFetch(path, init);
+  }
+  /** Whether an ordinary (CORS) request gets to the server. */
+  async reachable() {
+    try {
+      await fetch(`${this.base}/api/health`, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  setMode(mode) {
+    this.mode = mode;
+    if (mode === 'socket') localStorage.setItem('tachyon:api-mode', 'socket');
+    else localStorage.removeItem('tachyon:api-mode');
   }
   socket() {
     if (this.ws && this.ws.readyState <= 1) return this.wsOpen;
