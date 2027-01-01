@@ -232,8 +232,34 @@ export class Api {
   }
 
   // Chat: a WebSocket, or HTTPS long-polling where WebSockets are blocked. Same events either way.
+  // One connection for the whole page, shared by everyone listening (the shell's chat notifications
+  // and the Chat app): it closes when the last listener does.
 
   live(onEvent) {
+    if (!this._live || this._live.token !== this.token) {
+      this._live?.close();
+      this._live = this._openLive();
+    }
+    const L = this._live;
+    L.listeners.add(onEvent);
+    return {
+      send: (msg) => L.send(msg),
+      get mode() {
+        return L.mode;
+      },
+      close: () => {
+        L.listeners.delete(onEvent);
+        if (!L.listeners.size) {
+          L.close();
+          if (this._live === L) this._live = null;
+        }
+      },
+    };
+  }
+
+  _openLive() {
+    const listeners = new Set();
+    const token = this.token;
     let ws = null;
     let stopped = false;
     let seq = 0;
@@ -241,7 +267,13 @@ export class Api {
     let poller = null;
     const handle = (e) => {
       if (e.seq) seq = Math.max(seq, e.seq);
-      onEvent(e);
+      for (const f of [...listeners]) {
+        try {
+          f(e);
+        } catch (err) {
+          console.error(err);
+        }
+      }
     };
     const poll = async () => {
       polling = true;
@@ -275,6 +307,8 @@ export class Api {
     };
     open();
     return {
+      listeners,
+      token,
       send: (msg) => {
         if (ws?.readyState === 1 && !polling) return ws.send(JSON.stringify(msg)), true;
         return false;

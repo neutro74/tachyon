@@ -23,7 +23,7 @@
 <body>
 <main>
   <h1>Tachyon check</h1>
-  <p>Tries each kind of request Tachyon makes, so we can see what this device lets through. Press the button, then send a screenshot or the summary at the bottom.</p>
+  <p>Tries each kind of request Tachyon makes, and WebRTC through Tachyon's relay, so we can see what this device lets through. Sign in to Tachyon first (the WebRTC test needs your account). Press the button, then send a screenshot or the summary at the bottom.</p>
   <button id="go">Run the check</button>
   <div id="rows"></div>
   <pre id="sum" hidden></pre>
@@ -81,10 +81,101 @@
       r.querySelector('.res').innerHTML = x.ok ? `<span class="ok">Through</span> <small>${x.why}</small>` : `<span class="bad">Blocked</span> <small>${x.why}</small>`;
       lines.push(`${x.ok ? 'OK ' : 'NO '} ${what} (${x.why})`);
     }
+    // WebRTC (the module below): each test adds its own row.
+    const row = (what, detail) => {
+      const r = document.createElement('div');
+      r.className = 'row';
+      r.innerHTML = '<div><div class="what"></div><div class="url"></div></div><div class="res">…</div>';
+      r.querySelector('.what').textContent = what;
+      r.querySelector('.url').textContent = detail || '';
+      rows.append(r);
+      return (ok, why, more) => {
+        r.querySelector('.res').innerHTML = ok ? `<span class="ok">Works</span>` : `<span class="bad">Fails</span>`;
+        if (more) r.querySelector('.url').textContent = more;
+        lines.push(`${ok ? 'OK ' : 'NO '} ${what} (${why})`);
+      };
+    };
+    try {
+      await window.rtcTests(row);
+    } catch (err) {
+      lines.push('NO  WebRTC tests stopped: ' + err.message);
+    }
     const sum = document.getElementById('sum');
     sum.hidden = false;
     sum.textContent = lines.join('\n') + '\n' + navigator.userAgent;
     e.target.disabled = false;
+  };
+</script>
+<script type="module" data-cfasync="false">
+  import { Api } from './api.js';
+  const APP = 'https://app.ad7epi4hvjnu.opentunnel.xyz';
+  /** Gathers ICE candidates for a config: which kinds came, and the errors the browser reported. */
+  async function gather(config, ms = 12000) {
+    const pc = new RTCPeerConnection(config);
+    const found = [];
+    const errors = [];
+    pc.onicecandidateerror = (e) => errors.push(`${e.errorCode} ${e.errorText || ''} ${e.url || ''}`.trim());
+    pc.onicecandidate = (e) => e.candidate?.candidate && found.push(e.candidate.candidate);
+    pc.createDataChannel('x');
+    const done = new Promise((res) => {
+      pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && res();
+      setTimeout(res, ms);
+    });
+    await pc.setLocalDescription(await pc.createOffer());
+    await done;
+    pc.close();
+    return { types: [...new Set(found.map((c) => / typ (\w+)/.exec(c)?.[1]).filter(Boolean))], errors: [...new Set(errors)] };
+  }
+  /** Two peers on this page, relay-only, exchange a message: the whole path through the TURN relay. */
+  async function loop(config) {
+    const a = new RTCPeerConnection(config);
+    const b = new RTCPeerConnection(config);
+    a.onicecandidate = (e) => e.candidate && b.addIceCandidate(e.candidate).catch(() => {});
+    b.onicecandidate = (e) => e.candidate && a.addIceCandidate(e.candidate).catch(() => {});
+    const got = new Promise((res) => (b.ondatachannel = (e) => (e.channel.onmessage = (m) => res(m.data))));
+    const ch = a.createDataChannel('t');
+    ch.onopen = () => ch.send('ping');
+    await a.setLocalDescription(await a.createOffer());
+    await b.setRemoteDescription(a.localDescription);
+    await b.setLocalDescription(await b.createAnswer());
+    await a.setRemoteDescription(b.localDescription);
+    const r = await Promise.race([got, new Promise((res) => setTimeout(() => res(null), 15000))]);
+    const state = a.connectionState;
+    a.close();
+    b.close();
+    return { ok: r === 'ping', state };
+  }
+  window.rtcTests = async (row) => {
+    let done = row('WebRTC: available in this browser');
+    if (typeof RTCPeerConnection !== 'function') return done(false, 'RTCPeerConnection is missing (turned off by a policy or an extension)');
+    done(true, 'present');
+
+    done = row('WebRTC: local candidates');
+    const local = await gather({});
+    done(local.types.length > 0, local.types.join(', ') || 'none', `kinds: ${local.types.join(', ') || 'none'}`);
+
+    done = row('WebRTC: public address (STUN)', 'stun:stun.l.google.com:19302');
+    const stun = await gather({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    done(stun.types.includes('srflx'), stun.types.join(', ') + (stun.errors.length ? '; ' + stun.errors.join(' | ') : ''), `kinds: ${stun.types.join(', ') || 'none'}${stun.errors.length ? ' · errors: ' + stun.errors.join(' | ') : ''}`);
+
+    done = row('TURN relay: credentials from your account', APP + '/api/relay/turn');
+    const api = new Api(APP);
+    if (!api.token) return done(false, 'not signed in', 'Sign in to Tachyon in this browser, then run the check again');
+    let ice;
+    try {
+      ice = (await api.req('/api/relay/turn', { method: 'POST', body: {} })).iceServers;
+      done(!!ice?.length, 'got ' + (ice?.[0]?.urls || []).join(' '), (ice?.[0]?.urls || []).join(' '));
+    } catch (e) {
+      return done(false, e.message);
+    }
+
+    done = row('TURN relay: a relay address', (ice[0].urls || []).join(' '));
+    const relay = await gather({ iceServers: ice, iceTransportPolicy: 'relay' });
+    done(relay.types.includes('relay'), (relay.types.join(', ') || 'no candidates') + (relay.errors.length ? '; ' + relay.errors.join(' | ') : ''), `kinds: ${relay.types.join(', ') || 'none'}${relay.errors.length ? ' · errors: ' + relay.errors.join(' | ') : ''}`);
+
+    done = row('TURN relay: data through it, end to end');
+    const l = await loop({ iceServers: ice, iceTransportPolicy: 'relay' });
+    done(l.ok, l.ok ? 'message went through' : 'no message (' + l.state + ')');
   };
 </script>
 </body>
