@@ -1106,7 +1106,12 @@ function renderSettings(animate = false) {
     banner.removeAttribute('id');
     banner.classList.add('about-banner');
     rows = [
-      el('div', { class: 'about' }, banner, el('div', { class: 'desc' }, 'A web proxy built for speed. Version 0.1.0.')),
+      el('div', { class: 'about' }, banner, el('div', { class: 'desc' }, 'A web proxy built for speed. Version 1.0.0.')),
+      el('h3', {}, 'Source code'),
+      ...[
+        ['Tachyon', 'The whole site, to host yourself.', 'https://github.com/neutro74/tachyon-demo'],
+        ['libtachyon', 'The proxy engine, to put in your own site.', 'https://github.com/neutro74/libtachyon'],
+      ].map(([name, what, url]) => row(name, what, el('button', { class: 'button', onclick: () => (closeSettings(), newTab(url)) }, 'Open on GitHub'))),
       el('h3', {}, 'Keyboard shortcuts'),
       ...keys.map(([what, combo]) => el('div', { class: 'row compact' }, el('div', { class: 'label' }, what), el('span', { class: 'keys' }, ...combo.split(' ').map((k) => el('kbd', {}, k))))),
     ];
