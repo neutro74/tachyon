@@ -28,9 +28,12 @@
   <div id="rows"></div>
   <pre id="sum" hidden></pre>
 </main>
+<script data-cfasync="false" src="config.js"></script>
 <script data-cfasync="false">
-  const APP = 'https://app.ad7epi4hvjnu.opentunnel.xyz';
-  const RELAY = 'https://relay.ad7epi4hvjnu.opentunnel.xyz';
+  // This site's app server and relay, from config.js.
+  const CFG = window.TACHYON_CONFIG || {};
+  const APP = (CFG.server || (CFG.servers || [])[0] || location.origin).replace(/\/$/, '');
+  const RELAY = new URL(CFG.relay || (CFG.relays || [])[0] || location.origin).origin.replace(/^ws/, 'http');
   // Any HTTP answer (even 401 or 404) means the request got through; an exception means it was stopped.
   const TESTS = [
     ['App server: plain GET', 'GET', APP + '/api/health'],
@@ -108,7 +111,8 @@
 </script>
 <script type="module" data-cfasync="false">
   import { Api } from './api.js';
-  const APP = 'https://app.ad7epi4hvjnu.opentunnel.xyz';
+  const CFG = window.TACHYON_CONFIG || {};
+  const APP = (CFG.server || (CFG.servers || [])[0] || location.origin).replace(/\/$/, '');
   /** Gathers ICE candidates for a config: which kinds came, and the errors the browser reported. */
   async function gather(config, ms = 12000) {
     const pc = new RTCPeerConnection(config);

@@ -134,6 +134,20 @@ export class Api {
 
   // Accounts
 
+  /** How this server takes new accounts ('invite' | 'open') and whether it still needs its first
+   * admin (setup). Older servers don't say: invite-only, set up. */
+  async serverInfo() {
+    this._info ??= this.get('/api/server').catch(() => ({ signup: 'invite', setup: false }));
+    return this._info;
+  }
+  /** First run: make the admin account with the code the server printed. */
+  async setup(code, username, password) {
+    const r = await this.post('/api/setup', { code, username, password });
+    this._info = Promise.resolve({ ...(await this.serverInfo()), setup: false });
+    this.setSession(r.token, r.profile);
+    return r.profile;
+  }
+
   async signup(username, password, invite) {
     const r = await this.post('/api/auth/signup', { username, password, invite });
     this.setSession(r.token, r.profile);

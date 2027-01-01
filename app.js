@@ -65,8 +65,8 @@ if (settings.background === 'aurora') settings.background = 'ocean'; // Aurora w
 // a built-in route is swapped for whichever built-in route answered fastest just now. Routes someone
 // typed in themselves are kept.
 for (const k of ['relay', 'key', 'server']) if (!settings[k] && DEFAULTS[k]) settings[k] = DEFAULTS[k];
-if (RELAYS.includes(settings.relay) || /homelab\.tail40e4e3\.ts\.net\/tachyon$/.test(settings.relay)) settings.relay = DEFAULTS.relay;
-if (SERVERS.includes(settings.server) || /homelab\.tail40e4e3\.ts\.net\/tachyon\/app$/.test(settings.server)) settings.server = DEFAULTS.server;
+if (RELAYS.includes(settings.relay)) settings.relay = DEFAULTS.relay;
+if (SERVERS.includes(settings.server)) settings.server = DEFAULTS.server;
 settings.cloak = { ...CLOAK_DEFAULTS, ...(settings.cloak || {}) };
 
 const cloak = new Cloak({
@@ -263,7 +263,28 @@ async function relayKey() {
   }
 }
 
-/** Tachyon is invite-only: until someone signs in, there is only the sign-in screen. */
+/** A new server (no admin yet): the setup screen makes the admin account before anything else. */
+async function firstRun() {
+  if (!api.ready || !(await api.serverInfo()).setup) return;
+  hideSplash();
+  document.body.classList.add('gated');
+  const { setupForm } = await import('./apps/common.js');
+  const banner = $('#banner').cloneNode(true);
+  banner.removeAttribute('id');
+  const code = /(?:^|[#&])setup=([\w-]+)/.exec(location.hash)?.[1] || '';
+  const box = el('div', { id: 'gate' }, el('div', { class: 'gate-mark' }, banner), setupForm(api, { toast, code }));
+  document.body.append(box);
+  requestAnimationFrame(() => box.classList.add('on'));
+  await new Promise((resolve) => {
+    const off = api.onChange(() => api.signedIn && (off(), resolve()));
+  });
+  if (code) history.replaceState(null, '', location.pathname + location.search);
+  box.classList.remove('on');
+  document.body.classList.remove('gated');
+  setTimeout(() => box.remove(), 400);
+}
+
+/** Where an account is required: until someone signs in, there is only the sign-in screen. */
 async function gate() {
   if (!CONFIG.requireAccount || !api.ready) return;
   if (api.signedIn) await api.refresh();
@@ -273,7 +294,8 @@ async function gate() {
   const { signInForm } = await import('./apps/common.js');
   const banner = $('#banner').cloneNode(true);
   banner.removeAttribute('id');
-  const box = el('div', { id: 'gate' }, el('div', { class: 'gate-mark' }, banner), signInForm(api, { title: 'Sign in', text: 'Tachyon is invite-only. Ask for an invite code to make an account.', toast, invites: true }));
+  const open = (await api.serverInfo()).signup === 'open';
+  const box = el('div', { id: 'gate' }, el('div', { class: 'gate-mark' }, banner), signInForm(api, { title: 'Sign in', text: open ? 'Sign in, or make an account.' : 'Tachyon is invite-only. Ask for an invite code to make an account.', toast }));
   document.body.append(box);
   requestAnimationFrame(() => box.classList.add('on'));
   await new Promise((resolve) => {
@@ -1459,6 +1481,7 @@ function hideSplash() {
 }
 if (settings.lock) hideSplash();
 await unlock();
+await firstRun();
 await gate();
 await connect();
 if (api.signedIn) api.refresh().then(pullSettings);

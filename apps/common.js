@@ -225,6 +225,12 @@ export function comet(size = 24) {
 export function signInForm(api, { title = 'Sign in', text = '', toast } = {}) {
   const code = el('input', { class: 'field', placeholder: 'Invite code', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', hidden: true });
   let creating = false;
+  // Servers with open sign-up need no invite code.
+  let invites = true;
+  api.serverInfo?.().then((i) => {
+    invites = i.signup !== 'open';
+    paint();
+  });
   const heading = el('h2', {}, title);
   const user = el('input', { class: 'field', placeholder: 'Username', autocomplete: 'username', spellcheck: 'false', autocapitalize: 'off' });
   const pass = el('input', { class: 'field', type: 'password', placeholder: 'Password', autocomplete: 'current-password' });
@@ -236,7 +242,7 @@ export function signInForm(api, { title = 'Sign in', text = '', toast } = {}) {
     swap.replaceChildren(creating ? 'Have an account? ' : 'New here? ', el('span', {}, creating ? 'Sign in' : 'Create an account'));
     pass.autocomplete = creating ? 'new-password' : 'current-password';
     pass.placeholder = creating ? 'Password (8 or more characters)' : 'Password';
-    code.hidden = !creating;
+    code.hidden = !creating || !invites;
     msg.textContent = '';
   };
   swap.onclick = () => ((creating = !creating), paint(), user.focus());
@@ -247,7 +253,7 @@ export function signInForm(api, { title = 'Sign in', text = '', toast } = {}) {
     go.disabled = true;
     msg.textContent = '';
     try {
-      if (creating && !code.value.trim()) throw new Error('Enter your invite code');
+      if (creating && invites && !code.value.trim()) throw new Error('Enter your invite code');
       const p = creating ? await api.signup(user.value.trim(), pass.value, code.value.trim()) : await api.login(user.value.trim(), pass.value);
       toast?.(creating ? `Welcome to Tachyon, ${p.name}` : `Welcome back, ${p.name}`);
     } catch (err) {
@@ -260,5 +266,47 @@ export function signInForm(api, { title = 'Sign in', text = '', toast } = {}) {
   });
   paint();
   setTimeout(() => user.focus(), 80);
+  return el('div', { class: 'signin-wrap' }, form);
+}
+
+/** First run of a new server: the setup code it printed, and the admin account to make. */
+export function setupForm(api, { toast, code: given = '' } = {}) {
+  const code = el('input', { class: 'field', placeholder: 'Setup code (in the server log)', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters' });
+  code.value = given;
+  const user = el('input', { class: 'field', placeholder: 'Admin username', autocomplete: 'username', spellcheck: 'false', autocapitalize: 'off' });
+  const pass = el('input', { class: 'field', type: 'password', placeholder: 'Password (8 or more characters)', autocomplete: 'new-password' });
+  const again = el('input', { class: 'field', type: 'password', placeholder: 'Password again', autocomplete: 'new-password' });
+  const msg = el('div', { class: 'signin-msg' });
+  const go = el('button', { class: 'button primary' }, 'Make the admin account');
+  const form = el(
+    'form',
+    { class: 'signin' },
+    el('h2', {}, 'Set up this server'),
+    el('p', {}, 'This is a new Tachyon server. Make its admin account: the admin panel manages people, invites and settings.'),
+    code,
+    user,
+    pass,
+    again,
+    msg,
+    go,
+  );
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msg.textContent = '';
+    try {
+      if (!code.value.trim()) throw new Error('Enter the setup code from the server log');
+      if (pass.value !== again.value) throw new Error('The passwords are not the same');
+      go.disabled = true;
+      const p = await api.setup(code.value.trim(), user.value.trim(), pass.value);
+      toast?.(`You're the admin, ${p.name}`);
+    } catch (err) {
+      msg.textContent = err.message;
+      form.classList.remove('shake');
+      void form.offsetWidth;
+      form.classList.add('shake');
+      go.disabled = false;
+    }
+  });
+  setTimeout(() => (given ? user : code).focus(), 80);
   return el('div', { class: 'signin-wrap' }, form);
 }
