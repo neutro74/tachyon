@@ -1106,7 +1106,7 @@ function renderSettings(animate = false) {
     banner.removeAttribute('id');
     banner.classList.add('about-banner');
     rows = [
-      el('div', { class: 'about' }, banner, el('div', { class: 'desc' }, 'A web proxy built for speed. Version 1.0.0.')),
+      el('div', { class: 'about' }, banner, el('div', { class: 'desc' }, 'A web proxy built for speed. Version 1.1.0.')),
       el('h3', {}, 'Source code'),
       ...[
         ['Tachyon', 'The whole site, to host yourself.', 'https://github.com/neutro74/tachyon-demo'],

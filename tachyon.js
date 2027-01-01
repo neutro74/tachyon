@@ -1,4 +1,4 @@
-// Tachyon 1.0.0
+// Tachyon 1.1.0
 "use strict";
 (() => {
   var __defProp = Object.defineProperty;

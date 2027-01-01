@@ -23,7 +23,7 @@ The build copies them to `dist/plugins/`. Settings are constants at the top of e
 | `privacy-signals` | Sends Global Privacy Control and Do Not Track |
 | `reader` | Alt+R shows just the article |
 | `request-log` | Logs every request in the service worker's console |
-| `sponsorblock` | Skips sponsor segments on YouTube (SponsorBlock's database) |
+| `sponsorblock` | Skips sponsor segments on YouTube, using data from [SponsorBlock](https://sponsor.ajay.app) |
 | `strip-tracking` | Removes `utm_*`, `fbclid`, `gclid` and the like from addresses |
 | `unstick` | Alt+U removes floating headers and overlays |
 | `userscripts` | Your JavaScript, per site, before the site's own |
