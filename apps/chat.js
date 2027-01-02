@@ -35,6 +35,7 @@ export async function mount(view, ctx, args) {
   let messages = [];
   const typing = new Map(); // username → timeout
   let replyTo = null;
+  let blocked = new Set();
 
   const channelList = el('div', { class: 'chat-rooms' });
   const dmList = el('div', { class: 'chat-rooms' });
@@ -187,6 +188,7 @@ export async function mount(view, ctx, args) {
 
   async function loadRooms() {
     const r = await api.get('/api/chat/rooms');
+    blocked = new Set((await api.get('/api/chat/blocks').catch(() => ({ blocked: [] }))).blocked);
     const had = new Map(rooms.map((x) => [x.id, x]));
     rooms = r.rooms.map((x) => ({ ...x, mention: had.get(x.id)?.mention || (x.kind === 'dm' && x.unread > 0) }));
     online = new Set(r.online);
@@ -344,6 +346,7 @@ export async function mount(view, ctx, args) {
 
   function message(m, grouped) {
     const mine = m.user === me;
+    if (m.user && blocked.has(m.user)) return el('div', { class: 'chat-msg grouped', 'data-id': String(m.id), oncontextmenu: (e) => menu(e, m, false) }, el('span', { class: 'chat-time-side' }, clock(m.created)), el('div', { class: 'chat-content muted small' }, `Message from ${m.user}, who you blocked`));
     const p = m.bot ? { name: m.bot, username: 'ai' } : people.get(m.user) || { username: m.user, name: m.user || 'Deleted user' };
     const open = m.bot || !m.user ? null : () => showProfile(m.user);
     const replied = m.reply ? messages.find((x) => x.id === m.reply) : null;
@@ -371,8 +374,28 @@ export async function mount(view, ctx, args) {
       { label: 'Copy text', action: () => navigator.clipboard.writeText(m.body).then(() => toast('Copied')) },
       ...(m.user ? [{ label: 'View profile', action: () => showProfile(m.user) }] : []),
       ...(m.user && !mine ? [{ label: `Message ${m.user}`, action: () => dmWith(m.user) }, { label: `Mention ${m.user}`, action: () => mention(m.user) }] : []),
+      ...(m.user && !mine ? ['-', { label: 'Report…', action: () => report(m) }, { label: blocked.has(m.user) ? `Unblock ${m.user}` : `Block ${m.user}`, action: () => block(m.user, !blocked.has(m.user)) }] : []),
       ...(mine ? ['-', { label: 'Edit', action: () => edit(m) }, { label: 'Delete', action: () => api.post(`/api/chat/messages/${m.id}/delete`).catch((err) => toast(err.message)) }] : []),
     ]);
+  }
+  function report(m) {
+    dialog((done) => {
+      const why = el('input', { type: 'text', placeholder: 'What is wrong with it? (optional)', maxlength: '300' });
+      const form = el('form', { class: 'form' }, el('h3', {}, 'Report this message'), el('p', { class: 'muted' }, 'An admin sees the message and your name.'), why, el('div', { class: 'actions' }, el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'button', onclick: done }, 'Cancel'), el('button', { class: 'button primary' }, 'Report')));
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        api.post(`/api/chat/messages/${m.id}/report`, { reason: why.value }).then(() => (done(), toast('Reported')), (err) => toast(err.message));
+      };
+      return form;
+    });
+  }
+  // People this account has blocked: their messages are hidden here, and they can't message it.
+  function block(name, on) {
+    api.post('/api/chat/blocks', { name, on }).then((r) => {
+      blocked = new Set(r.blocked);
+      toast(on ? `${name} is blocked` : `${name} is unblocked`);
+      if (room) openRoom(room);
+    }, (err) => toast(err.message));
   }
   function mention(name) {
     input.value = `${input.value.replace(/\s*$/, '')}${input.value.trim() ? ' ' : ''}@${name} `;

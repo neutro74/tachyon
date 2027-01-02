@@ -262,6 +262,27 @@ async function connect() {
     toast(e.message);
   }
 }
+let ticketsAfter = 0;
+/** Notice being signed out (banned, or signed in elsewhere), and relay tickets being taken back. */
+async function heartbeat() {
+  if (!api.ready || !api.signedIn) return;
+  try {
+    const r = await api.get('/api/me'); // a 401 signs this page out
+    if ((r.ticketsAfter || 0) === ticketsAfter) return;
+    ticketsAfter = r.ticketsAfter || 0;
+    if (proxy) await applyPlugins();
+  } catch {}
+}
+setInterval(heartbeat, 30000);
+let hadSession = api.signedIn;
+api.onChange(() => {
+  if (hadSession && !api.signedIn) {
+    localStorage.removeItem('tachyon:ticket');
+    if (CONFIG.requireAccount) location.reload();
+  }
+  hadSession = api.signedIn;
+});
+
 /** The relay only serves signed-in accounts: it takes a ticket the app server signs (good for a week,
  * renewed when it has under three days left). Without an app server that issues them, the key from
  * Settings is used (local development). */
@@ -269,7 +290,9 @@ async function relayKey() {
   if (!api.ready || !api.signedIn) return settings.key;
   try {
     const cached = JSON.parse(localStorage.getItem('tachyon:ticket') || 'null');
-    if (cached?.user === api.me?.username && cached.expires - Date.now() > 3 * 86400000) return cached.ticket;
+    // Kept while it has days left and the server has not taken it back since (a week's life, so its
+    // expiry says when it was made).
+    if (cached?.user === api.me?.username && cached.expires - Date.now() > 3 * 86400000 && cached.expires - 7 * 86400000 >= ticketsAfter - 1000) return cached.ticket;
     const t = await api.post('/api/relay/ticket');
     localStorage.setItem('tachyon:ticket', JSON.stringify({ ...t, user: api.me?.username }));
     return t.ticket;

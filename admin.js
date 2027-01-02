@@ -8,7 +8,14 @@ const SECTIONS = [
   ['people', 'People'],
   ['invites', 'Invites'],
   ['chat', 'Chat'],
+  ['reports', 'Reports'],
   ['announce', 'Announce'],
+];
+
+const RULES = [
+  ['any', 'Any number of devices'],
+  ['one', 'One device (newest wins)'],
+  ['lock', 'One device (locked)'],
 ];
 
 let win = null;
@@ -43,7 +50,7 @@ export function toggleAdmin(api, toast) {
   function go(id) {
     section = id;
     paintNav();
-    ({ overview, people, invites, chat, announce })[id]();
+    ({ overview, people, invites, chat, reports, announce })[id]();
   }
 
   async function overview() {
@@ -65,6 +72,7 @@ export function toggleAdmin(api, toast) {
           line('Disk free', o.disk ? `${fmtBytes(o.disk.free)} of ${fmtBytes(o.disk.total)}` : '?'),
           line('Tachyon AI', o.ai?.available ? o.ai.model : 'Off'),
           line('Chat', `${o.messages} messages in ${o.rooms} rooms`),
+          line('Reports waiting', String(o.reports)),
           line('Node', o.node),
         ),
       );
@@ -76,13 +84,16 @@ export function toggleAdmin(api, toast) {
   async function people(query = '') {
     const q = el('input', { class: 'field admin-search', placeholder: 'Search people', value: query, spellcheck: 'false' });
     const list = el('div', { class: 'admin-list' }, el('div', { class: 'app-loading rel' }, spinner()));
-    swap(pane, header('People'), q, list);
+    const everyone = el('select', { class: 'field' }, ...RULES.map(([v, name]) => el('option', { value: v }, name)));
+    everyone.addEventListener('change', () => api.post('/api/admin/device-rule', { rule: everyone.value }).then(() => (toast('Saved'), load(q.value.trim())), fail));
+    swap(pane, header('People'), el('label', { class: 'admin-line' }, el('span', {}, 'Devices for everyone'), everyone), q, list);
     let timer = 0;
     q.addEventListener('input', () => (clearTimeout(timer), (timer = setTimeout(() => load(q.value.trim()), 250))));
     q.focus();
     async function load(text) {
       try {
-        const { users } = await api.get(`/api/admin/users?q=${encodeURIComponent(text)}`);
+        const { users, deviceRule } = await api.get(`/api/admin/users?q=${encodeURIComponent(text)}`);
+        everyone.value = deviceRule;
         list.replaceChildren(...(users.length ? users.map(row) : [empty('Nobody found', '')]));
       } catch (e) {
         list.replaceChildren(empty('Could not load', e.message));
@@ -103,7 +114,7 @@ export function toggleAdmin(api, toast) {
         'div',
         { class: `admin-person ${u.banned ? 'banned' : ''}` },
         avatar({ ...u, avatar: u.avatar }, 34),
-        el('div', { class: 'admin-who' }, el('div', {}, el('strong', {}, u.name), u.admin ? el('span', { class: 'badge' }, 'Admin') : '', u.banned ? el('span', { class: 'badge danger' }, 'Banned') : ''), el('div', { class: 'muted small' }, `@${u.username} · ${u.seen ? `seen ${ago(u.seen)}` : 'never signed in'} · ${u.messages} messages`)),
+        el('div', { class: 'admin-who' }, el('div', {}, el('strong', {}, u.name), u.admin ? el('span', { class: 'badge' }, 'Admin') : '', u.banned ? el('span', { class: 'badge danger' }, 'Banned') : '', u.mutedUntil ? el('span', { class: 'badge danger' }, 'Muted') : '', u.noAi ? el('span', { class: 'badge' }, 'No AI') : '', u.noGames ? el('span', { class: 'badge' }, 'No games') : '', u.deviceRule ? el('span', { class: 'badge' }, RULES.find(([v]) => v === u.deviceRule)[1]) : ''), el('div', { class: 'muted small' }, `@${u.username} · ${u.seen ? `seen ${ago(u.seen)}` : 'never signed in'} · ${u.devices} signed in · ${u.messages} messages`)),
         el('label', { class: 'admin-switch' }, el('span', {}, 'Banned'), sw(u.banned, 'Banned', { banned: !u.banned }, u.admin)),
         el('button', { class: 'icon', title: 'More', onclick: (e) => more(e, u) }, icon('<circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/>')),
       );
@@ -111,12 +122,34 @@ export function toggleAdmin(api, toast) {
       return r;
     }
     function more(e, u) {
+      const change = (body, done) => api.post(`/api/admin/users/${encodeURIComponent(u.username)}`, body).then(() => (toast(done), load(pane.querySelector('.admin-search').value.trim())), fail);
+      const mute = (ms, label) => ({ label, disabled: u.admin, action: () => change({ mutedFor: ms }, ms ? `${u.name} is muted` : `${u.name} can chat again`) });
       contextMenu(e, [
+        { label: 'Devices…', action: () => devices(u) },
+        ...RULES.map(([v, name]) => ({ label: `${u.deviceRule === v ? '✓ ' : ''}${name}`, disabled: u.admin, action: () => change({ deviceRule: v }, 'Saved') })),
+        { label: `${u.deviceRule ? '' : '✓ '}Same as everyone`, disabled: u.admin, action: () => change({ deviceRule: '' }, 'Saved') },
+        '-',
+        ...(u.mutedUntil ? [mute(0, 'Unmute')] : [mute(3600000, 'Mute for an hour'), mute(86400000, 'Mute for a day'), mute(7 * 86400000, 'Mute for a week')]),
+        { label: u.noAi ? 'Allow Tachyon AI' : 'Turn off Tachyon AI', disabled: u.admin, action: () => change({ noAi: !u.noAi }, 'Saved') },
+        { label: u.noGames ? 'Allow games' : 'Turn off games', disabled: u.admin, action: () => change({ noGames: !u.noGames }, 'Saved') },
+        '-',
         { label: 'Reset password', disabled: u.admin, action: () => resetPassword(u) },
         { label: 'Sign out everywhere', disabled: u.admin, action: () => api.post(`/api/admin/users/${encodeURIComponent(u.username)}/signout`).then(() => toast(`${u.name} was signed out`), fail) },
         '-',
         { label: 'Delete account', disabled: u.admin, action: () => remove(u) },
       ]);
+    }
+    function devices(u) {
+      dialog((done) => {
+        const box = el('div', { class: 'admin-list' }, el('div', { class: 'app-loading rel' }, spinner()));
+        const url = `/api/admin/users/${encodeURIComponent(u.username)}`;
+        const fill = () =>
+          api.get(`${url}/devices`).then(({ devices: all }) => {
+            box.replaceChildren(...(all.length ? all.map((d) => el('div', { class: 'admin-person' }, el('div', { class: 'admin-who' }, el('div', {}, el('strong', {}, d.agent)), el('div', { class: 'muted small' }, `signed in ${ago(d.created)} · seen ${ago(d.seen)}`)), el('button', { class: 'button', disabled: u.admin ? true : null, onclick: () => api.post(`${url}/signout`, { created: d.created }).then(fill, fail) }, 'Sign out'))) : [empty('Not signed in anywhere', '')]));
+          }, fail);
+        fill();
+        return el('div', { class: 'form' }, el('h3', {}, `${u.name}'s devices`), box, el('div', { class: 'actions' }, el('span', { class: 'spacer' }), el('button', { type: 'button', class: 'button', onclick: done }, 'Close')));
+      });
     }
     function resetPassword(u) {
       dialog((done) => {
@@ -202,6 +235,39 @@ export function toggleAdmin(api, toast) {
               return r;
             })
           : [empty('No messages yet', '')]),
+      );
+    } catch (e) {
+      list.replaceChildren(empty('Could not load', e.message));
+    }
+  }
+
+  async function reports() {
+    const list = el('div', { class: 'admin-list' }, el('div', { class: 'app-loading rel' }, spinner()));
+    swap(pane, header('Reports', el('button', { class: 'chip', onclick: () => reports() }, icon(ICONS.reload), 'Refresh')), list);
+    try {
+      const { reports: all } = await api.get('/api/admin/reports');
+      list.replaceChildren(
+        ...(all.length
+          ? all.map((r) => {
+              const done = () => api.post(`/api/admin/reports/${r.id}/done`).then(() => box.remove(), fail);
+              const who = r.author ? `/api/admin/users/${encodeURIComponent(r.author)}` : null;
+              const box = el(
+                'div',
+                { class: 'admin-msg' },
+                el('div', { class: 'admin-msg-head' }, el('strong', {}, r.author || 'Tachyon AI or a deleted account'), el('span', { class: 'muted small' }, `${r.place} · reported by @${r.reporter || '?'} ${ago(r.created)}`)),
+                el('div', { class: 'admin-msg-body' }, r.body, r.reason ? el('div', { class: 'muted small' }, `Why: ${r.reason}`) : ''),
+                el(
+                  'div',
+                  { class: 'chips' },
+                  el('button', { class: 'chip', onclick: () => api.post(`/api/admin/messages/${r.message}/delete`).catch(() => {}).then(done) }, 'Delete message'),
+                  who ? el('button', { class: 'chip', onclick: () => api.post(who, { mutedFor: 86400000 }).then(() => toast('Muted for a day'), fail) }, 'Mute for a day') : '',
+                  who ? el('button', { class: 'chip', onclick: () => api.post(who, { banned: true }).then(() => toast('Banned'), fail) }, 'Ban') : '',
+                  el('button', { class: 'chip', onclick: done }, 'Dismiss'),
+                ),
+              );
+              return box;
+            })
+          : [empty('No reports', 'Messages people report in chat show up here.')]),
       );
     } catch (e) {
       list.replaceChildren(empty('Could not load', e.message));

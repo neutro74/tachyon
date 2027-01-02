@@ -132,7 +132,7 @@ export function mount(view, ctx) {
       form.onsubmit = async (e) => {
         e.preventDefault();
         try {
-          const r = await api.post('/api/auth/password', { current: current.value, next: next.value });
+          const r = await api.post('/api/auth/password', { current: current.value, next: next.value, device: localStorage.getItem('tachyon:device') });
           api.setSession(r.token, api.me);
           close();
           toast('Password changed. Other devices were signed out.');

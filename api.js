@@ -1,5 +1,12 @@
 // The app server (server/): accounts, profiles, synced data, chat, AI, YouTube and Music.
 
+/** A random name for this browser, so signing in again here is not counted as a second device. */
+function deviceId() {
+  let id = localStorage.getItem('tachyon:device');
+  if (!id) localStorage.setItem('tachyon:device', (id = crypto.randomUUID()));
+  return id;
+}
+
 export class Api {
   constructor(base) {
     this.base = (base || '').replace(/\/$/, '');
@@ -166,19 +173,19 @@ export class Api {
   }
   /** First run: make the admin account with the code the server printed. */
   async setup(code, username, password) {
-    const r = await this.post('/api/setup', { code, username, password });
+    const r = await this.post('/api/setup', { code, username, password, device: deviceId() });
     this._info = Promise.resolve({ ...(await this.serverInfo()), setup: false });
     this.setSession(r.token, r.profile);
     return r.profile;
   }
 
   async signup(username, password, invite) {
-    const r = await this.post('/api/auth/signup', { username, password, invite });
+    const r = await this.post('/api/auth/signup', { username, password, invite, device: deviceId() });
     this.setSession(r.token, r.profile);
     return r.profile;
   }
   async login(username, password) {
-    const r = await this.post('/api/auth/login', { username, password });
+    const r = await this.post('/api/auth/login', { username, password, device: deviceId() });
     this.setSession(r.token, r.profile);
     return r.profile;
   }
